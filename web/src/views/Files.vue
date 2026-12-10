@@ -1149,7 +1149,7 @@ async function revealRequestedFile() {
     showToast(t("files.fileNotFound"), "error");
     return;
   }
-  row.scrollIntoView({ behavior: "smooth", block: "center" });
+  row.scrollIntoView({ behavior: "instant", block: "center" });
   row.classList.add("file-row-located");
   if (deleteLocatedFile.value) {
     const target = files.value.find((item) => item.name === locateFileName.value);

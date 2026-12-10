@@ -11,6 +11,7 @@ import MessageCenter from "./components/MessageCenter.vue";
 import Icon from "./components/Icon.vue";
 import MobileNavigation from "./components/MobileNavigation.vue";
 import DetailHost from "./components/DetailHost.vue";
+import KeptPage from "./components/KeptPage.vue";
 import { useDetailStore } from "./stores/detail";
 import { FluentButton, FluentTheme } from "@platform-kit/fluent/vue";
 import { usePlayerStore } from "./stores/player";
@@ -130,6 +131,17 @@ watch(() => route.path, () => nextTick(updateSidebarSelection));
 
 function resetPageScroll() {
   if (mainRegion.value) mainRegion.value.scrollTop = 0;
+}
+
+// Kept-alive pages come back with their data, so they also get their scroll position back.
+const savedPageScroll = new Map<string, number>();
+const removeScrollGuard = router.beforeEach((_to, from) => {
+  if (from.meta.keepAlive && mainRegion.value) savedPageScroll.set(from.path, mainRegion.value.scrollTop);
+});
+onBeforeUnmount(removeScrollGuard);
+function restorePageScroll() {
+  const saved = route.meta.keepAlive ? savedPageScroll.get(route.path) : undefined;
+  if (saved !== undefined && mainRegion.value) mainRegion.value.scrollTop = saved;
 }
 
 const globalSearchInput = ref<HTMLInputElement | null>(null);
@@ -416,10 +428,15 @@ onBeforeUnmount(() => {
 
     <main ref="mainRegion" class="main" tabindex="-1" :inert="detail.isOpen">
       <router-view v-slot="{ Component, route: activeRoute }">
-        <Transition :name="pageTransitionName" mode="out-in" @before-enter="resetPageScroll">
-          <div :key="activeRoute.path" class="page-view">
-            <component :is="Component" />
-          </div>
+        <Transition :name="pageTransitionName" mode="out-in" @before-enter="resetPageScroll" @enter="restorePageScroll">
+          <KeepAlive include="KeptPage">
+            <KeptPage v-if="activeRoute.meta.keepAlive" :key="activeRoute.path">
+              <component :is="Component" />
+            </KeptPage>
+            <div v-else :key="activeRoute.path" class="page-view">
+              <component :is="Component" />
+            </div>
+          </KeepAlive>
         </Transition>
       </router-view>
     </main>

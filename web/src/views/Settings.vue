@@ -10,6 +10,8 @@ import { setLocale, SUPPORTED_LOCALES, type AppLocale } from "../i18n";
 import { setTheme, activeTheme, SUPPORTED_THEMES, type AppTheme } from "../theme";
 import { ensureBuiltinThemeLoaded } from "../themes/builtin";
 import { getTheme, registeredThemeIds, externalThemeIds, loadExternalTheme, unregisterExternalTheme } from "../themes/registry";
+import { libraryLoadMode } from "../lib/libraryPrefs";
+import type { LibraryLoadMode } from "../lib/librarySearch";
 import { audioCacheStats, clearAudioCache, audioCacheMaxMb, setAudioCacheMaxMb } from "../lib/audioCache";
 import PermissionsMatrix from "../components/PermissionsMatrix.vue";
 import Icon from "../components/Icon.vue";
@@ -1691,6 +1693,15 @@ onMounted(() => {
           <div class="lang-row">
             <span class="feature-desc">{{ t("settings.common.languageDesc") }}</span>
             <FluentSelect class="form-select lang-select" :model-value="locale" :aria-label="t('settings.common.language')" :options="SUPPORTED_LOCALES.map(value => ({ value, label: localeLabels[value] }))" @update:model-value="onLocaleChange" />
+          </div>
+        </div>
+
+        <!-- Library list loading -->
+        <div class="sub-block">
+          <div class="sub-header"><span class="mono-label">{{ t("settings.common.libraryLoading") }}</span></div>
+          <div class="lang-row">
+            <span class="feature-desc">{{ t("settings.common.libraryLoadingDesc") }}</span>
+            <FluentSelect class="form-select lang-select" :model-value="libraryLoadMode" :aria-label="t('settings.common.libraryLoading')" :options="[{ value: 'automatic', label: t('library.loadModeAutomatic') }, { value: 'manual', label: t('library.loadModeManual') }]" @update:model-value="libraryLoadMode = $event as LibraryLoadMode" />
           </div>
         </div>
 

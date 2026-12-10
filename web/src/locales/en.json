@@ -1179,6 +1179,8 @@
       "instance": "Instance",
       "language": "Interface Language",
       "languageDesc": "Display language of the web console",
+      "libraryLoading": "Library Lists",
+      "libraryLoadingDesc": "Automatic loading scrolls long lists without page breaks; manual pages show one page at a time with page controls.",
       "theme": "Theme",
       "themeDesc": "Choose the interface accent color style",
       "themeOptions": {

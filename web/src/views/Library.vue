@@ -1,7 +1,7 @@
 
 <script setup lang="ts">
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { ref, computed, nextTick, onMounted, onUnmounted, watch, type ComponentPublicInstance } from "vue";
+import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useAuth, parseXmlAttrs, parseXmlInner, formatDuration } from "../api";
@@ -16,6 +16,8 @@ import ListOptionsMenu from "../components/ListOptionsMenu.vue";
 import StarButton from "../components/StarButton.vue";
 import ShareDialog from "../components/ShareDialog.vue";
 import BudgetedImage from "../components/BudgetedImage.vue";
+import VirtualList from "../components/VirtualList.vue";
+import { libraryLoadMode as loadMode } from "../lib/libraryPrefs";
 import { showInfo } from "../stores/toast";
 import { isInstrumentalTitle } from "../lib/instrumental";
 import type { ScrapeResult } from "../../../shared/scrape";
@@ -69,14 +71,9 @@ const tab = ref<Tab>(
 );
 const sortMode = ref<SortMode>("newest");
 const pageSize = ref<LibraryPageSize>(50);
-const LOAD_MODE_KEY = "edgesonic_library_load_mode";
-const loadMode = ref<LibraryLoadMode>(localStorage.getItem(LOAD_MODE_KEY) === "automatic" ? "automatic" : "manual");
 const cachedSongCount = ref<number | null>(null);
 const pageJump = ref(1);
 const failedPage = ref<number | null>(null);
-const paginationEl = ref<HTMLElement | null>(null);
-let paginationObserver: IntersectionObserver | null = null;
-let paginationArmed = true;
 const listPage = ref(1);
 let listPageRequest = 0;
 const searchPages = ref({ artists: 1, albums: 1, songs: 1 });
@@ -85,9 +82,6 @@ const searchHasMore = ref({ artists: false, albums: false, songs: false });
 const searchArtistTotal = ref<number | null>(null);
 const searchPageJumps = ref({ artists: 1, albums: 1, songs: 1 });
 const searchArtistPages = ref<Record<number, Artist[]>>({});
-const searchPagerObservers = new Map<string, IntersectionObserver>();
-const searchPagerElements = new Map<string, HTMLElement>();
-const searchPagerArmed = new Set<string>();
 const searchAlbumRows = ref<Album[]>([]);
 const searchAlbumOffset = ref(0);
 const searchAlbumsDone = ref(false);
@@ -213,44 +207,19 @@ const albumsDone = ref(false);
 let albumLoadRequest = 0;
 let albumLoadPromise: Promise<void> | null = null;
 
-const WATERFALL_COL_TARGET = 190; // matches the old minmax() card width
-const WATERFALL_GAP = 16; // px, mirrors the 1rem gap in CSS below
-const albumWaterfallEl = ref<HTMLElement | null>(null);
-function waterfallColumnsFor(width: number): number {
-  const count = Math.max(1, Math.floor((width + WATERFALL_GAP) / (WATERFALL_COL_TARGET + WATERFALL_GAP)));
-  return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches
-    ? Math.min(3, Math.max(2, count))
-    : count;
-}
-const waterfallColCount = ref(
-  typeof window !== "undefined"
-    ? waterfallColumnsFor(window.innerWidth)
-    : 4,
-);
-let waterfallRO: ResizeObserver | null = null;
-watch(albumWaterfallEl, (el) => {
-  if (waterfallRO) { waterfallRO.disconnect(); waterfallRO = null; }
-  if (!el || typeof ResizeObserver === "undefined") return;
-  waterfallColCount.value = waterfallColumnsFor(el.clientWidth);
-  waterfallRO = new ResizeObserver((entries) => {
-    const w = entries[0]?.contentRect.width;
-    if (w) waterfallColCount.value = waterfallColumnsFor(w);
-  });
-  waterfallRO.observe(el);
-});
+const songKey = (s: Track) => s.id;
+const artistKey = (a: Artist) => a.id;
+const albumKey = (a: Album) => a.id;
+const cardKey = (c: AlbumDisplayCard<Album>) => c.key;
+const songRowEstimate = 54;
+const albumRowEstimate = (width: number) => width + 72;
+const artistRowEstimate = () => 150;
 const albumDisplayCards = computed<AlbumDisplayCard<Album>[]>(() =>
   foldAlbumDisplayCards(allAlbums.value, displayGroups.value)
 );
 const pagedAlbumDisplayCards = computed(() => loadMode.value === "automatic"
   ? visibleLibraryItems(albumDisplayCards.value, listPage.value, pageSize.value, loadMode.value)
   : albumDisplayCards.value.slice((listPage.value - 1) * pageSize.value, listPage.value * pageSize.value));
-const albumWaterfallCols = computed<AlbumDisplayCard<Album>[][]>(() => {
-  const n = waterfallColCount.value;
-  const cols: AlbumDisplayCard<Album>[][] = Array.from({ length: n }, () => []);
-  pagedAlbumDisplayCards.value.forEach((item, i) => cols[i % n].push(item));
-  return cols;
-});
-
 const allSongs = ref<Track[]>([]);
 const songOffset = ref(0);
 const songsDone = ref(false);
@@ -279,15 +248,6 @@ watch(hideInstrumental, (on) => {
   }
 });
 
-watch([tab, sortMode, pageSize, hideInstrumental], () => {
-  paginationArmed = true;
-  void nextTick(() => {
-    if (!paginationEl.value || !paginationObserver) return;
-    paginationObserver.unobserve(paginationEl.value);
-    paginationObserver.observe(paginationEl.value);
-  });
-});
-
 function dropInstrumentals(items: Track[]): Track[] {
   return hideInstrumental.value ? items.filter((s) => !isInstrumentalTitle(s.title)) : items;
 }
@@ -304,6 +264,10 @@ const listHasNext = computed(() => tab.value === "artists"
   : tab.value === "albums"
     ? (starredOnly ? albumRows.value.length : albumDisplayCards.value.length) > listPage.value * pageSize.value
     : songRows.value.length > listPage.value * pageSize.value);
+const autoHasMore = computed(() => !isSearchActive.value && listHasNext.value && failedPage.value === null && !error.value);
+function loadMoreList() {
+  void setListPage(listPage.value + 1);
+}
 const listExactTotal = computed<number | null>(() => {
   if (tab.value === "artists") return starredOnly ? starredLoaded.value ? artistRows.value.length : null : artistsLoaded.value ? artistRows.value.length : null;
   if (tab.value === "albums") {
@@ -324,46 +288,6 @@ const loadModeSelectOptions = computed(() => [
   { value: "manual", label: t("library.loadModeManual") },
   { value: "automatic", label: t("library.loadModeAutomatic") },
 ]);
-
-watch(loadMode, (mode) => {
-  localStorage.setItem(LOAD_MODE_KEY, mode);
-  paginationArmed = true;
-  for (const kind of ["artists", "albums", "songs"] as const) searchPagerArmed.add(kind);
-  void nextTick(() => {
-    if (paginationEl.value && paginationObserver) {
-      paginationObserver.unobserve(paginationEl.value);
-      paginationObserver.observe(paginationEl.value);
-    }
-    for (const [kind, observer] of searchPagerObservers) {
-      const el = searchPagerElements.get(kind);
-      if (!el) continue;
-      observer.unobserve(el);
-      observer.observe(el);
-    }
-  });
-});
-
-watch(paginationEl, (el) => {
-  paginationObserver?.disconnect();
-  paginationObserver = null;
-  if (!el || typeof IntersectionObserver === "undefined") return;
-  paginationObserver = new IntersectionObserver((entries) => {
-    if (!entries[0]?.isIntersecting) {
-      paginationArmed = true;
-      return;
-    }
-    if (loadMode.value !== "automatic" || !paginationArmed || loading.value || !listHasNext.value || isSearchActive.value) return;
-    paginationArmed = false;
-    void setListPage(listPage.value + 1).finally(() => {
-      void nextTick(() => {
-        if (loadMode.value !== "automatic" || failedPage.value !== null || !paginationEl.value || !paginationObserver) return;
-        paginationObserver.unobserve(paginationEl.value);
-        paginationObserver.observe(paginationEl.value);
-      });
-    });
-  }, { root: document.querySelector<HTMLElement>(".main"), rootMargin: "160px" });
-  paginationObserver.observe(el);
-});
 
 watch(listPage, (page) => { pageJump.value = page; });
 
@@ -412,7 +336,6 @@ async function setListPage(page: number) {
       ? requested
       : requestedExactPages !== null && requested >= requestedExactPages ? requested : requested + 1;
     if (available >= requested * pageSize.value) listPage.value = requested;
-    paginationArmed = false;
     return;
   }
   listPage.value = requested;
@@ -420,7 +343,7 @@ async function setListPage(page: number) {
     listPage.value = Math.min(requested, Math.max(1, Math.ceil(available / pageSize.value)));
   }
   if (requestedMode === "manual" && loadMode.value === "manual") {
-    document.querySelector<HTMLElement>(".main")?.scrollTo({ top: 0, behavior: "smooth" });
+    document.querySelector<HTMLElement>(".main")?.scrollTo({ top: 0, behavior: "instant" });
   }
 }
 
@@ -429,14 +352,7 @@ function retryFailedListPage() {
   if (target === null) return;
   failedPage.value = null;
   error.value = "";
-  paginationArmed = true;
-  void setListPage(target).finally(() => {
-    void nextTick(() => {
-      if (failedPage.value !== null || loadMode.value !== "automatic" || !paginationEl.value || !paginationObserver) return;
-      paginationObserver.unobserve(paginationEl.value);
-      paginationObserver.observe(paginationEl.value);
-    });
-  });
+  void setListPage(target);
 }
 
 async function loadArtists() {
@@ -654,11 +570,16 @@ async function ensureSongItems(target: number) {
   }
 }
 
+const songListRef = ref<{ scrollToItem(index: number): void } | null>(null);
 async function scrollToCurrentSong(id: string): Promise<boolean> {
   await nextTick();
+  const index = displaySongs.value.findIndex((song) => song.id === id);
+  if (index < 0) return false;
+  if (loadMode.value === "automatic") songListRef.value?.scrollToItem(index);
+  await nextTick();
   const row = Array.from(document.querySelectorAll<HTMLElement>(".song-row[data-song-id]")).find((el) => el.dataset.songId === id);
-  if (!row) return false;
-  row.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!row) return true;
+  if (loadMode.value !== "automatic") row.scrollIntoView({ behavior: "instant", block: "center" });
   row.classList.add("song-row-located");
   setTimeout(() => row.classList.remove("song-row-located"), 1600);
   return true;
@@ -906,18 +827,14 @@ async function runSearch(query: string, lyricQuery = lyricsQuery.value.trim()) {
       searchArtistTotal.value = (searchPages.value.artists - 1) * pageSize.value + Math.min(artists.length, pageSize.value);
     }
     searchArtistPages.value = { ...searchArtistPages.value, [searchPages.value.artists]: artists.slice(0, pageSize.value) };
-    searchResults.value = {
-      artists: displaySearchArtists.value,
-      albums: searchAlbumRows.value,
-      songs: searchSongRows.value,
-    };
+    if (!searchResults.value) {
+      searchResults.value = { artists: displaySearchArtists.value, albums: [], songs: [] };
+    }
     await Promise.all([
       ensureSearchAlbums(searchPages.value.albums * pageSize.value + 1, query, lyricQuery, controller.signal, dataRequest),
       ensureSearchSongs(searchPages.value.songs * pageSize.value + 1, query, lyricQuery, controller.signal, dataRequest),
     ]);
     if (request !== searchRequest || controller.signal.aborted) return;
-    searchResults.value.albums = searchAlbumRows.value;
-    searchResults.value.songs = searchSongRows.value;
     hasMore.albums = searchAlbumDisplayCards.value.length > searchPages.value.albums * pageSize.value;
     hasMore.songs = searchSongRows.value.length > searchPages.value.songs * pageSize.value;
     searchHasMore.value = hasMore;
@@ -933,6 +850,10 @@ async function runSearch(query: string, lyricQuery = lyricsQuery.value.trim()) {
     searchError.value = t("library.searchFailed");
   }
   if (request === searchRequest) searching.value = false;
+}
+
+function searchAutoHasMore(kind: "artists" | "albums" | "songs"): boolean {
+  return searchHasMore.value[kind] && !searchError.value && !searching.value;
 }
 
 async function setSearchPage(kind: "artists" | "albums" | "songs", page: number) {
@@ -960,7 +881,7 @@ async function setSearchPage(kind: "artists" | "albums" | "songs", page: number)
     await runSearch(searchQuery.value.trim(), lyricsQuery.value.trim());
   }
   if (requestedMode === "manual" && loadMode.value === "manual") {
-    document.querySelector<HTMLElement>(".search-results")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    document.querySelector<HTMLElement>(".search-results")?.scrollIntoView({ block: "start", behavior: "instant" });
   }
 }
 
@@ -969,52 +890,8 @@ function retryFailedSearchPage() {
   if (!failed) return retrySearch();
   failedSearchPage.value = null;
   searchError.value = "";
-  searchPagerArmed.add(failed.kind);
-  void setSearchPage(failed.kind, failed.page).finally(() => {
-    void nextTick(() => {
-      if (searchError.value || loadMode.value !== "automatic") return;
-      const observer = searchPagerObservers.get(failed.kind);
-      const el = searchPagerElements.get(failed.kind);
-      if (!observer || !el) return;
-      observer.unobserve(el);
-      observer.observe(el);
-    });
-  });
+  void setSearchPage(failed.kind, failed.page);
 }
-
-function observeSearchPager(el: Element | null, kind: "artists" | "albums" | "songs") {
-  const existingEl = searchPagerElements.get(kind);
-  if (existingEl === el) return;
-  searchPagerObservers.get(kind)?.disconnect();
-  searchPagerObservers.delete(kind);
-  searchPagerElements.delete(kind);
-  if (!(el instanceof HTMLElement) || typeof IntersectionObserver === "undefined") return;
-  searchPagerElements.set(kind, el);
-  searchPagerArmed.add(kind);
-  const observer = new IntersectionObserver((entries) => {
-    if (!entries[0]?.isIntersecting) {
-      searchPagerArmed.add(kind);
-      return;
-    }
-    if (loadMode.value !== "automatic" || !searchPagerArmed.has(kind) || searching.value || !searchHasMore.value[kind]) return;
-    searchPagerArmed.delete(kind);
-    void queueAutomaticSearchPage(kind).finally(() => {
-      void nextTick(() => {
-        const currentObserver = searchPagerObservers.get(kind);
-        const currentEl = searchPagerElements.get(kind);
-        if (loadMode.value !== "automatic" || searchError.value || !currentObserver || !currentEl) return;
-        currentObserver.unobserve(currentEl);
-        currentObserver.observe(currentEl);
-      });
-    });
-  }, { root: document.querySelector<HTMLElement>(".main"), rootMargin: "160px" });
-  observer.observe(el);
-  searchPagerObservers.set(kind, observer);
-}
-
-const searchArtistPagerRef = (el: Element | ComponentPublicInstance | null) => observeSearchPager(el instanceof Element ? el : null, "artists");
-const searchAlbumPagerRef = (el: Element | ComponentPublicInstance | null) => observeSearchPager(el instanceof Element ? el : null, "albums");
-const searchSongPagerRef = (el: Element | ComponentPublicInstance | null) => observeSearchPager(el instanceof Element ? el : null, "songs");
 
 let automaticSearchQueue: Promise<void> = Promise.resolve();
 function queueAutomaticSearchPage(kind: "artists" | "albums" | "songs"): Promise<void> {
@@ -1034,14 +911,33 @@ function updateSearchRoute(query: string, lyricQuery: string) {
   void router.replace({ query: nextQuery });
 }
 
+// The route is shared with every other page while this view is kept alive.
+let viewActive = true;
+onDeactivated(() => { viewActive = false; });
+onActivated(() => {
+  if (viewActive || props.embedded) return;
+  viewActive = true;
+  syncRouteQuery();
+  const requested = String(route.query.tab || "");
+  if (!starredOnly && (requested === "artists" || requested === "albums" || requested === "songs") && requested !== tab.value) switchTab(requested);
+  if (starredOnly) void loadStarred(true);
+});
+function syncRouteQuery() {
+  const q = typeof route.query.q === "string" ? route.query.q : "";
+  if (searchQuery.value !== q) searchQuery.value = q;
+  const lyrics = typeof route.query.lyrics === "string" ? route.query.lyrics : "";
+  if (lyricsQuery.value !== lyrics) lyricsQuery.value = lyrics;
+  if (lyrics) extendedSearchOpen.value = true;
+}
+
 watch(() => route.query.q, (q) => {
-  if (props.embedded) return;
+  if (props.embedded || !viewActive) return;
   const query = typeof q === "string" ? q : "";
   if (searchQuery.value !== query) searchQuery.value = query;
 }, { immediate: true });
 
 watch(() => route.query.lyrics, (q) => {
-  if (props.embedded) return;
+  if (props.embedded || !viewActive) return;
   const query = typeof q === "string" ? q : "";
   if (lyricsQuery.value !== query) lyricsQuery.value = query;
   extendedSearchOpen.value = !!query || extendedSearchOpen.value;
@@ -1621,14 +1517,9 @@ watch(() => player.current?.id, () => { locateRetryId = null; });
 onUnmounted(() => {
   listPageRequest++;
   detailController?.abort();
-  if (waterfallRO) { waterfallRO.disconnect(); waterfallRO = null; }
   if (searchTimer) clearTimeout(searchTimer);
   searchController?.abort();
   searchController = null;
-  paginationObserver?.disconnect();
-  for (const observer of searchPagerObservers.values()) observer.disconnect();
-  searchPagerObservers.clear();
-  searchPagerElements.clear();
 });
 
 const shareOpen = ref(false);
@@ -2050,8 +1941,19 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
     </div>
 
     <!-- Tab: artists -->
-    <div v-else-if="tab === 'artists'" class="artist-grid">
-      <div v-for="a in displayArtists" :key="a.id" class="card hoverable artist-card" @click="openArtist(a)">
+    <div v-else-if="tab === 'artists'">
+      <VirtualList
+        :items="displayArtists"
+        :item-key="artistKey"
+        grid-class="artist-grid"
+        :virtual="loadMode === 'automatic'"
+        :estimate-size="artistRowEstimate"
+        :has-more="autoHasMore"
+        :loading="starredOnly ? starredLoading : loading"
+        @load-more="loadMoreList"
+      >
+        <template #item="{ item: a }">
+      <div class="card hoverable artist-card" @click="openArtist(a)">
         <div class="artist-glyph">{{ a.name.charAt(0).toUpperCase() || "?" }}</div>
         <div class="artist-name">{{ a.name }}</div>
         <div class="mono-label" v-if="a.albumCount">{{ t("library.albumCount", { n: a.albumCount }) }}</div>
@@ -2066,16 +1968,30 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
         <div class="corner corner-tr"></div>
         <div class="corner corner-bl"></div>
       </div>
-      <div v-if="starredOnly ? starredLoading : loading" class="empty-state" style="grid-column: 1/-1">{{ t("common.loading") }}</div>
-      <div v-else-if="!displayArtists.length && !error" class="empty-state" style="grid-column: 1/-1">
+        </template>
+        <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+      </VirtualList>
+      <div v-if="(starredOnly ? starredLoading : loading) && loadMode === 'manual'" class="empty-state">{{ t("common.loading") }}</div>
+      <div v-else-if="!displayArtists.length && !error && !(starredOnly ? starredLoading : loading)" class="empty-state">
         <div class="empty-state-icon"><Icon name="note" /></div>
         <div>{{ starredOnly ? t("library.noStarred") : t("library.noArtists") }}</div>
       </div>
     </div>
 
     <!-- Liked albums and songs stay as single-category tabs, matching Library. -->
-    <div v-else-if="starredOnly && tab === 'albums'" class="album-grid">
-      <div v-for="al in displayAlbums" :key="al.id" class="card hoverable album-card" @click="openAlbum(al)">
+    <div v-else-if="starredOnly && tab === 'albums'">
+      <VirtualList
+        :items="displayAlbums"
+        :item-key="albumKey"
+        grid-class="album-grid"
+        :virtual="loadMode === 'automatic'"
+        :estimate-size="albumRowEstimate"
+        :has-more="autoHasMore"
+        :loading="starredLoading"
+        @load-more="loadMoreList"
+      >
+        <template #item="{ item: al }">
+      <div class="card hoverable album-card" @click="openAlbum(al)">
         <div class="album-cover">
           <BudgetedImage v-if="al.coverArt" :src="coverArtUrl(al.coverArt, 256)" :alt="al.name" @error="al.coverArt = ''" />
           <span v-else class="album-cover-placeholder"><Icon name="note" /></span>
@@ -2096,8 +2012,11 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
         <div class="corner corner-tr"></div>
         <div class="corner corner-bl"></div>
       </div>
-      <div v-if="starredLoading" class="empty-state" style="grid-column: 1/-1">{{ t("common.loading") }}</div>
-      <div v-else-if="!displayAlbums.length" class="empty-state" style="grid-column: 1/-1">
+        </template>
+        <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+      </VirtualList>
+      <div v-if="starredLoading && loadMode === 'manual'" class="empty-state">{{ t("common.loading") }}</div>
+      <div v-else-if="!displayAlbums.length && !starredLoading" class="empty-state">
         <div class="empty-state-icon"><Icon name="heart" /></div>
         <div>{{ t("library.noStarred") }}</div>
       </div>
@@ -2108,9 +2027,18 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
         <div class="table-header">
           <span>#</span><span>{{ t("library.colTitle") }}</span><span>{{ t("library.colAlbum") }}</span><span>{{ t("library.colArtist") }}</span><span>{{ t("library.colTime") }}</span><span></span><span></span>
         </div>
+        <VirtualList
+          ref="songListRef"
+          :items="displaySongs"
+          :item-key="songKey"
+          :virtual="loadMode === 'automatic'"
+          :estimate-size="songRowEstimate"
+          :has-more="autoHasMore"
+          :loading="starredLoading"
+          @load-more="loadMoreList"
+        >
+        <template #item="{ item: s, index: i }">
         <div
-          v-for="(s, i) in displaySongs"
-          :key="s.id"
           class="table-row song-row"
           :data-song-id="s.id"
           :class="{ playing: player.current?.id === s.id }"
@@ -2154,8 +2082,11 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
            @error="onStarError"
          />
         </div>
-        <div v-if="starredLoading" class="empty-state">{{ t("common.loading") }}</div>
-        <div v-else-if="!displaySongs.length" class="empty-state">
+        </template>
+        <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+        </VirtualList>
+        <div v-if="starredLoading && loadMode === 'manual'" class="empty-state">{{ t("common.loading") }}</div>
+        <div v-else-if="!displaySongs.length && !starredLoading" class="empty-state">
           <div class="empty-state-icon"><Icon name="heart" /></div>
           <div>{{ t("library.noStarred") }}</div>
         </div>
@@ -2163,16 +2094,19 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
     </div>
 
     <!-- Tab: all albums -->
-    <!-- waterfall grid — allAlbums is pre-split into fixed column
-         buckets (round-robin by index, see albumWaterfallCols) so on-screen
-         order always matches fetch/alphabetical order and a late-loading
-         cover only grows its own column, never reflows the whole grid. -->
     <div v-else-if="!starredOnly && tab === 'albums'">
-      <div class="album-grid album-waterfall" ref="albumWaterfallEl">
-        <div v-for="(col, ci) in albumWaterfallCols" :key="ci" class="waterfall-col">
+      <VirtualList
+        :items="pagedAlbumDisplayCards"
+        :item-key="cardKey"
+        grid-class="album-grid"
+        :virtual="loadMode === 'automatic'"
+        :estimate-size="albumRowEstimate"
+        :has-more="autoHasMore"
+        :loading="loading"
+        @load-more="loadMoreList"
+      >
+        <template #item="{ item }">
           <div
-            v-for="item in col"
-            :key="item.key"
             class="card hoverable album-card"
             @click="item.kind === 'group' ? openDisplayGroup(item.group) : openAlbum(item.album)"
           >
@@ -2199,13 +2133,14 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
             <div class="corner corner-tr"></div>
             <div class="corner corner-bl"></div>
           </div>
-        </div>
-      </div>
+        </template>
+        <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+      </VirtualList>
       <div v-if="!allAlbums.length && !loading" class="empty-state">
         <div class="empty-state-icon"><Icon name="empty" /></div>
         <div>{{ t("library.noAlbums") }}</div>
       </div>
-      <div v-if="loading" class="load-more mono-label">{{ t("common.loading") }}</div>
+      <div v-if="loading && loadMode === 'manual'" class="load-more mono-label">{{ t("common.loading") }}</div>
     </div>
 
     <!-- Tab: all songs -->
@@ -2264,9 +2199,18 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
           <span v-if="isAdmin && editMode"></span>
           <span>#</span><span>{{ t("library.colTitle") }}</span><span>{{ t("library.colAlbum") }}</span><span>{{ t("library.colArtist") }}</span><span>{{ t("library.colTime") }}</span><span></span><span></span>
         </div>
+        <VirtualList
+          ref="songListRef"
+          :items="displaySongs"
+          :item-key="songKey"
+          :virtual="loadMode === 'automatic'"
+          :estimate-size="songRowEstimate"
+          :has-more="autoHasMore"
+          :loading="loading"
+          @load-more="loadMoreList"
+        >
+        <template #item="{ item: s, index: i }">
         <div
-           v-for="(s, i) in displaySongs"
-          :key="s.id"
           class="table-row song-row"
           :data-song-id="s.id"
           :class="{ playing: player.current?.id === s.id, selected: selectedSet.has(s.id) }"
@@ -2318,11 +2262,14 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
             @error="onStarError"
           />
         </div>
+        </template>
+        <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+        </VirtualList>
          <div v-if="!displaySongs.length && !loading" class="empty-state">{{ t("library.noTracks") }}</div>
       </div>
-      <div v-if="loading" class="load-more mono-label">{{ t("common.loading") }}</div>
+      <div v-if="loading && loadMode === 'manual'" class="load-more mono-label">{{ t("common.loading") }}</div>
     </div>
-    <div v-if="!currentArtist && !currentAlbum && !currentDisplayGroup && !embedded" ref="paginationEl" class="library-pagination">
+    <div v-if="!currentArtist && !currentAlbum && !currentDisplayGroup && !embedded && loadMode === 'manual'" class="library-pagination">
       <span class="mono-label">{{ listPageLabel }}</span>
       <button v-if="loadMode === 'manual'" class="btn-secondary btn-sm" :disabled="loading || listPage <= 1" @click="setListPage(listPage - 1)">{{ t("library.previousPage") }}</button>
       <label v-if="loadMode === 'manual' && listExactPageCount !== null" class="page-jump-control">
@@ -2345,7 +2292,6 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
         <span class="mono-label">{{ t("library.loadMode") }}</span>
         <FluentSelect :model-value="loadMode" class="form-input page-size-select" :aria-label="t('library.loadMode')" :options="loadModeSelectOptions" @update:model-value="loadMode = $event as LibraryLoadMode" />
       </label>
-      <span v-if="searching && searchResults" class="mono-label search-loading-inline" role="status">{{ t("common.loading") }}</span>
       <div v-if="searching && !searchResults" class="empty-state">{{ t("common.loading") }}</div>
       <div v-if="searchError" class="empty-state search-error">
         <div>{{ searchError }}</div>
@@ -2358,10 +2304,18 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
       <template v-if="searchResults">
         <div v-if="displaySearchArtists.length" class="search-section">
           <div class="search-section-title">{{ t("library.tabArtists") }}</div>
-          <div class="artist-grid">
+          <VirtualList
+            :items="displaySearchArtists"
+            :item-key="artistKey"
+            grid-class="artist-grid"
+            :virtual="loadMode === 'automatic'"
+            :estimate-size="artistRowEstimate"
+            :has-more="searchAutoHasMore('artists')"
+            :loading="searching"
+            @load-more="queueAutomaticSearchPage('artists')"
+          >
+            <template #item="{ item: a }">
             <div
-              v-for="a in displaySearchArtists"
-              :key="a.id"
               class="card hoverable artist-card"
               @click="openArtist(a)"
             >
@@ -2379,8 +2333,10 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
               <div class="corner corner-tr"></div>
               <div class="corner corner-bl"></div>
             </div>
-          </div>
-          <div :ref="searchArtistPagerRef" class="library-pagination">
+            </template>
+            <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+          </VirtualList>
+          <div v-if="loadMode === 'manual'" class="library-pagination">
             <span class="mono-label">{{ searchPageLabel('artists') }}</span>
             <button v-if="loadMode === 'manual'" class="btn-secondary btn-sm" :disabled="searching || searchPages.artists <= 1" @click="setSearchPage('artists', searchPages.artists - 1)">{{ t("library.previousPage") }}</button>
             <input v-if="loadMode === 'manual' && searchExactTotal('artists') !== null" v-model.number="searchPageJumps.artists" class="form-input page-jump-input" type="number" min="1" :max="exactPageCount(searchExactTotal('artists'), pageSize) || undefined" :aria-label="t('library.jumpToPage')" @keydown.enter="setSearchPage('artists', searchPageJumps.artists)" />
@@ -2391,10 +2347,18 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
 
         <div v-if="searchAlbumDisplayCards.length" class="search-section">
           <div class="search-section-title">{{ t("library.tabAlbums") }}</div>
-          <div class="album-grid">
+          <VirtualList
+            :items="visibleSearchAlbumDisplayCards"
+            :item-key="cardKey"
+            grid-class="album-grid"
+            :virtual="loadMode === 'automatic'"
+            :estimate-size="albumRowEstimate"
+            :has-more="searchAutoHasMore('albums')"
+            :loading="searching"
+            @load-more="queueAutomaticSearchPage('albums')"
+          >
+            <template #item="{ item }">
             <div
-              v-for="item in visibleSearchAlbumDisplayCards"
-              :key="item.key"
               class="card hoverable album-card"
               @click="item.kind === 'group' ? openDisplayGroup(item.group) : openAlbum(item.album)"
             >
@@ -2420,8 +2384,10 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
               <div class="corner corner-tr"></div>
               <div class="corner corner-bl"></div>
             </div>
-          </div>
-          <div :ref="searchAlbumPagerRef" class="library-pagination">
+            </template>
+            <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+          </VirtualList>
+          <div v-if="loadMode === 'manual'" class="library-pagination">
             <span class="mono-label">{{ searchPageLabel('albums') }}</span>
             <button v-if="loadMode === 'manual'" class="btn-secondary btn-sm" :disabled="searching || searchPages.albums <= 1" @click="setSearchPage('albums', searchPages.albums - 1)">{{ t("library.previousPage") }}</button>
             <input v-if="loadMode === 'manual' && searchExactTotal('albums') !== null" v-model.number="searchPageJumps.albums" class="form-input page-jump-input" type="number" min="1" :max="exactPageCount(searchExactTotal('albums'), pageSize) || undefined" :aria-label="t('library.jumpToPage')" @keydown.enter="setSearchPage('albums', searchPageJumps.albums)" />
@@ -2430,15 +2396,23 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
           </div>
         </div>
 
-        <div v-if="searchResults.songs.length" class="search-section">
+        <div v-if="searchSongRows.length" class="search-section">
           <div class="search-section-title">{{ t("library.tabSongs") }}</div>
           <div class="table-wrap song-table" style="--grid-cols: 36px 2fr 1.5fr 1fr 64px 32px 32px">
             <div class="table-header">
               <span>#</span><span>{{ t("library.colTitle") }}</span><span>{{ t("library.colAlbum") }}</span><span>{{ t("library.colArtist") }}</span><span>{{ t("library.colTime") }}</span><span></span><span></span>
             </div>
+            <VirtualList
+              :items="pagedSearchSongs"
+              :item-key="songKey"
+              :virtual="loadMode === 'automatic'"
+              :estimate-size="songRowEstimate"
+              :has-more="searchAutoHasMore('songs')"
+              :loading="searching"
+              @load-more="queueAutomaticSearchPage('songs')"
+            >
+            <template #item="{ item: s, index: i }">
             <div
-              v-for="(s, i) in pagedSearchSongs"
-              :key="s.id"
               class="table-row song-row"
               :class="{ playing: player.current?.id === s.id }"
               @click="playFromSearch(i)"
@@ -2481,8 +2455,11 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
              @error="onStarError"
           />
             </div>
+            </template>
+            <template #end><span class="mono-label">{{ t("common.loading") }}</span></template>
+            </VirtualList>
           </div>
-          <div :ref="searchSongPagerRef" class="library-pagination">
+          <div v-if="loadMode === 'manual'" class="library-pagination">
             <span class="mono-label">{{ searchPageLabel('songs') }}</span>
             <button v-if="loadMode === 'manual'" class="btn-secondary btn-sm" :disabled="searching || searchPages.songs <= 1" @click="setSearchPage('songs', searchPages.songs - 1)">{{ t("library.previousPage") }}</button>
             <input v-if="loadMode === 'manual' && searchExactTotal('songs') !== null" v-model.number="searchPageJumps.songs" class="form-input page-jump-input" type="number" min="1" :max="exactPageCount(searchExactTotal('songs'), pageSize) || undefined" :aria-label="t('library.jumpToPage')" @keydown.enter="setSearchPage('songs', searchPageJumps.songs)" />
@@ -2706,11 +2683,6 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
 }
 
 .load-more { display: flex; justify-content: center; padding: 1.25rem 0 0.5rem; }
-/* invisible IntersectionObserver sentinel: must occupy vertical space
-   inside the scroll flow so the observer can see it approach the viewport.
-   1px tall is enough; a tiny margin keeps it clear of grid/table borders. */
-.scroll-sentinel { width: 1px; height: 1px; margin: 0; padding: 0; }
-
 /* artists */
 .artist-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 1rem; align-items: start; }
 .artist-card { position: relative; text-align: center; padding: 1.5rem 1rem 1.1rem; }
@@ -2760,34 +2732,6 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
 .album-card:hover .album-cover img { transform: scale(1.05); }
 .album-cover-placeholder { font-size: 2rem; color: var(--color-text-muted); }
 
-/* Waterfall grid for the full-library albums tab. allAlbums is
-   pre-split into fixed column buckets in script (round-robin by index, see
-   albumWaterfallCols) and each bucket renders as its own independent
-   vertical flex stack — that's what makes it a waterfall rather than a
-   uniform grid: a column with a two-line album name just runs longer, it
-   doesn't force every other column's row band to match its height the way
-   CSS Grid auto-rows would.
-   Covers stay at the fixed 1:1 aspect ratio from the base .album-cover rule
-   (deliberately NOT switched to natural image aspect ratio) — that was
-   tried and reverted: it made each cover's box grow/jump the moment its
-   image finished decoding, and because that happens near-simultaneously
-   for a whole viewport of covers on load, it read as repeated flicker.
-   Column buckets being fixed by index (not by running content height, like
-   CSS multi-column `columns:` used before) also means a cover loading late
-   only pushes down its own column — never reshuffles items into a
-   different column. */
-.album-waterfall {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-}
-.waterfall-col {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  flex: 1 1 0;
-  min-width: 0;
-}
 .album-body { padding: 0.8rem 0.9rem 0.9rem; }
 .album-name {
   font-weight: 700; font-size: var(--fs-md); color: var(--color-text-primary);
@@ -2970,8 +2914,6 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
 
 @media (max-width: 768px) {
   .album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
-  .album-waterfall { gap: 0.7rem; }
-  .waterfall-col { gap: 0.7rem; }
 
   .song-table .table-header { display: none; }
   .song-table .song-row {

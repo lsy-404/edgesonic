@@ -1176,6 +1176,8 @@
       "instance": "实例",
       "language": "界面语言",
       "languageDesc": "选择 Web 控制台显示语言",
+      "libraryLoading": "资料库列表",
+      "libraryLoadingDesc": "自动加载会在滚动时无缝载入长列表；手动分页则每次显示一页并提供翻页控件。",
       "theme": "主题风格",
       "themeDesc": "选择界面强调色风格",
       "themeOptions": {
