@@ -123,7 +123,12 @@ const queueList = ref<HTMLElement | null>(null);
 watch(detailsOpen, (open) => { if (!open) queueOpen.value = false; });
 async function revealCurrentQueueItem() {
   await nextTick();
-  queueList.value?.querySelector<HTMLElement>(".pb-queue-item.playing")?.scrollIntoView({ block: "center" });
+  const list = queueList.value;
+  const item = list?.querySelector<HTMLElement>(".pb-queue-item.playing");
+  if (!list || !item) return;
+  const listRect = list.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  list.scrollTop += itemRect.top - listRect.top - (list.clientHeight - item.offsetHeight) / 2;
 }
 watch(queueOpen, (open) => { if (open) void revealCurrentQueueItem(); });
 watch(() => player.index, () => { if (queueOpen.value) void revealCurrentQueueItem(); });

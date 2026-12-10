@@ -175,8 +175,8 @@ async function main() {
     assert(src.includes("if (!line.synced) continue;"), "untimed text does not interrupt synchronized lyric tracking");
     assert(src.includes('attrVal(cueAttrs, "value") ?? cum[2] ?? ""'), "self-closing cue attributes provide the karaoke word text");
     assert(src.includes('v-if="line.cues.length > 0"'), "cue-bearing lines render as individual cue spans instead of a sentence fallback");
-    assert(src.includes("function cueProgress(line: LyricLine, lineIndex: number, cueIndex: number)"), "cue fill is calculated from precise playback time");
-    assert(src.includes("'--cue-progress': cueProgress(line, i, ci)"), "each cue receives its own continuous fill progress");
+    assert(src.includes("function paintActiveCues()"), "cue fill is calculated from precise playback time");
+    assert(src.includes('style.setProperty("--cue-progress"'), "each cue receives its own continuous fill progress");
     assert(src.includes("calc(var(--cue-progress) * 100%)"), "cue styling uses a left-to-right progress gradient");
     assert(src.includes("requestAnimationFrame(animateKaraokeTime)"), "karaoke fill advances on animation frames between audio time updates");
     assert(src.includes("color-mix(in srgb"), "the fill edge blends instead of snapping between highlight states");

@@ -11,6 +11,24 @@ export interface TimedLyricLine {
   cues: TimedCue[];
 }
 
+export function fillProgress(start: number, end: number, currentTime: number): number {
+  if (!Number.isFinite(end) || end <= start) return currentTime >= start ? 1 : 0;
+  return Math.min(1, Math.max(0, (currentTime - start) / (end - start)));
+}
+
+// Resolves every cue's end time once so per-frame progress is O(1).
+export function resolveCueEnds(lines: TimedLyricLine[], duration: number): number[][] {
+  const nextSynced: number[] = new Array(lines.length);
+  let upcoming = duration;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    nextSynced[i] = upcoming;
+    if (lines[i].synced) upcoming = lines[i].time;
+  }
+  return lines.map((line, li) =>
+    line.cues.map((cue, ci) => cue.end ?? line.cues[ci + 1]?.start ?? nextSynced[li]),
+  );
+}
+
 export function cuePlaybackProgress(
   lines: TimedLyricLine[],
   lineIndex: number,
@@ -21,8 +39,6 @@ export function cuePlaybackProgress(
   const line = lines[lineIndex];
   const cue = line?.cues[cueIndex];
   if (!cue || !line.synced) return 0;
-  const nextLine = lines.slice(lineIndex + 1).find((candidate) => candidate.synced);
-  const end = cue.end ?? line.cues[cueIndex + 1]?.start ?? nextLine?.time ?? duration;
-  if (!Number.isFinite(end) || end <= cue.start) return currentTime >= cue.start ? 1 : 0;
-  return Math.min(1, Math.max(0, (currentTime - cue.start) / (end - cue.start)));
+  const end = resolveCueEnds(lines.slice(lineIndex), duration)[0][cueIndex];
+  return fillProgress(cue.start, end, currentTime);
 }

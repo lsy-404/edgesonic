@@ -174,7 +174,7 @@
 /* --- Reset & Base --- */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-html { scroll-behavior: smooth; font-size: 15px; }
+html { font-size: 15px; }
 
 body {
   background: var(--color-bg-primary);
@@ -336,7 +336,7 @@ img { max-width: 100%; display: block; }
   border: 1px solid var(--color-border-subtle);
   border-radius: 2px;
   padding: 1.25rem;
-  transition: all var(--fluent-normal) var(--fluent-ease);
+  transition: transform var(--fluent-normal) var(--fluent-ease), box-shadow var(--fluent-normal) var(--fluent-ease), background-color var(--fluent-normal) var(--fluent-ease), border-color var(--fluent-normal) var(--fluent-ease);
 }
 .card.hoverable { cursor: pointer; }
 .card.hoverable:hover {

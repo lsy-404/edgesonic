@@ -7,7 +7,7 @@ import { FluentScrollViewer, type FluentScrollViewerHandle } from "@platform-kit
 import { usePlayerStore } from "../stores/player";
 import { useAuth } from "../api";
 import { getTrackLyrics } from "../lib/trackPrefetch";
-import { cuePlaybackProgress } from "../lib/lyricProgress";
+import { fillProgress, resolveCueEnds } from "../lib/lyricProgress";
 
 const player = usePlayerStore();
 const props = defineProps<{ media?: { title: string; artist?: string; album?: string } }>();
@@ -39,17 +39,19 @@ const lyrics = ref<LyricLine[]>([]);
 const lyricsLoading = ref(false);
 const lyricsError = ref("");
 const hasSynced = computed(() => lyrics.value.some((l) => l.synced));
-const karaokeTime = ref(0);
+let karaokeTime = 0;
 const userScrolled = ref(false);
 const lyricsViewerRef = ref<FluentScrollViewerHandle | null>(null);
 const lyricsScrollEl = computed(() => lyricsViewerRef.value?.element() ?? null);
-const suppressScrollUntil = ref(0);
-const autoScrolling = ref(false);
-const ACTIVE_CENTER_TOLERANCE_PX = 24;
+const USER_SCROLL_IDLE_MS = 2000;
 let lyricsReturnTimer: ReturnType<typeof setTimeout> | null = null;
 let karaokeFrame = 0;
 let karaokeAnchorTime = 0;
 let karaokeAnchorAt = 0;
+let cueEls: HTMLElement[] = [];
+let cueEnds: number[] = [];
+let cueStarts: number[] = [];
+let cueElsIdx = -2;
 
 function projectedKaraokeTime(now: number): number {
   return karaokeAnchorTime + Math.max(0, now - karaokeAnchorAt) / 1000;
@@ -60,16 +62,21 @@ function updateKaraokeAnchor(time: number) {
   const projected = projectedKaraokeTime(now);
   karaokeAnchorTime = time;
   karaokeAnchorAt = now;
-  if (!player.playing || Math.abs(time - projected) > 0.12) karaokeTime.value = time;
+  if (!player.playing || Math.abs(time - projected) > 0.12) {
+    karaokeTime = time;
+    paintActiveCues();
+  }
 }
 
 function animateKaraokeTime(now: number) {
   if (!player.playing) {
     karaokeFrame = 0;
-    karaokeTime.value = player.currentTime;
+    karaokeTime = player.currentTime;
+    paintActiveCues();
     return;
   }
-  karaokeTime.value = projectedKaraokeTime(now);
+  karaokeTime = projectedKaraokeTime(now);
+  paintActiveCues();
   karaokeFrame = requestAnimationFrame(animateKaraokeTime);
 }
 
@@ -270,8 +277,6 @@ watch(() => [props.media ? undefined : player.current?.id, props.media ? undefin
     lyricsReturnTimer = null;
   }
   userScrolled.value = false;
-  suppressScrollUntil.value = Date.now() + 600;
-  autoScrolling.value = false;
   lyrics.value = [];
   lyricsError.value = "";
   lyricsLoading.value = !!id;
@@ -315,37 +320,53 @@ const activeIdx = computed(() => {
   return idx;
 });
 
-function cueProgress(line: LyricLine, lineIndex: number, cueIndex: number): number {
-  return cuePlaybackProgress(lyrics.value, lineIndex, cueIndex, karaokeTime.value, player.duration);
+const cueEndsByLine = computed(() => resolveCueEnds(lyrics.value, player.duration));
+
+// Only the active line is painted per frame; other lines are static in the template.
+function paintActiveCues() {
+  const idx = activeIdx.value;
+  if (cueElsIdx !== idx) {
+    cueElsIdx = idx;
+    const line = lyrics.value[idx];
+    const root = lyricsScrollEl.value?.querySelectorAll(".np-lyric-line")[idx];
+    cueEls = line && root ? Array.from(root.querySelectorAll<HTMLElement>(".np-cue")) : [];
+    cueStarts = line ? line.cues.map((c) => c.start) : [];
+    cueEnds = cueEndsByLine.value[idx] ?? [];
+  }
+  for (let i = 0; i < cueEls.length; i++) {
+    cueEls[i].style.setProperty("--cue-progress", String(fillProgress(cueStarts[i], cueEnds[i], karaokeTime)));
+  }
+}
+
+function staticCueProgress(i: number): number {
+  return i < activeIdx.value ? 1 : 0;
 }
 
 async function centerActiveLyric(idx = activeIdx.value) {
-  if (idx < 0 || userScrolled.value || !lyricsScrollEl.value) return;
+  if (idx < 0 || userScrolled.value) return;
   await nextTick();
   const container = lyricsScrollEl.value;
-  if (!container) return;
-  const el = container.querySelectorAll(".np-lyric-line")[idx] as HTMLElement | undefined;
-  if (!el) return;
-  const target = el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2;
-  suppressScrollUntil.value = Date.now() + 600;
-  autoScrolling.value = true;
-  lyricsViewerRef.value?.scrollTo({ top: target, behavior: "smooth" });
-  setTimeout(() => { autoScrolling.value = false; }, 600);
+  const el = container?.querySelectorAll<HTMLElement>(".np-lyric-line")[idx];
+  if (!container || !el) return;
+  const top = el.offsetTop - container.clientHeight / 2 + el.offsetHeight / 2;
+  container.scrollTo({ top, behavior: "smooth" });
 }
 
 watch(activeIdx, (idx) => {
+  cueElsIdx = -2;
+  void nextTick(paintActiveCues);
   void centerActiveLyric(idx);
 });
 
-function onLyricsScroll() {
-  if (Date.now() < suppressScrollUntil.value) return;
-  userScrolled.value = !activeLineIsCentered();
-  if (!userScrolled.value) return;
+// Manual input pauses auto-centering until the user has been idle for a moment.
+function onUserScrollInput() {
+  userScrolled.value = true;
   if (lyricsReturnTimer) clearTimeout(lyricsReturnTimer);
   lyricsReturnTimer = setTimeout(() => {
+    lyricsReturnTimer = null;
     userScrolled.value = false;
     void centerActiveLyric();
-  }, 1200);
+  }, USER_SCROLL_IDLE_MS);
 }
 
 onBeforeUnmount(() => {
@@ -354,17 +375,6 @@ onBeforeUnmount(() => {
   if (lyricsReturnTimer) clearTimeout(lyricsReturnTimer);
   if (karaokeFrame) cancelAnimationFrame(karaokeFrame);
 });
-
-function activeLineIsCentered(): boolean {
-  const idx = activeIdx.value;
-  const container = lyricsScrollEl.value;
-  if (idx < 0 || !container) return false;
-  const el = container.querySelectorAll(".np-lyric-line")[idx] as HTMLElement | undefined;
-  if (!el) return false;
-  const activeCenter = el.offsetTop + el.clientHeight / 2;
-  const viewportCenter = container.scrollTop + container.clientHeight / 2;
-  return Math.abs(activeCenter - viewportCenter) <= ACTIVE_CENTER_TOLERANCE_PX;
-}
 
 function onLyricClick(line: LyricLine) {
   if (!line.synced || !player.hasTrack) return;
@@ -412,10 +422,11 @@ watch(coverSrc, (src) => {
     <FluentScrollViewer
       ref="lyricsViewerRef"
       class="np-right"
-      :class="{ 'auto-scrolling': autoScrolling }"
       focusable
       :aria-label="t('pageTitles.Now Playing')"
-      @scroll.passive="onLyricsScroll"
+      @wheel.passive="onUserScrollInput"
+      @touchmove.passive="onUserScrollInput"
+      @keydown="onUserScrollInput"
     >
       <div v-if="lyricsLoading" class="np-lyrics-status">{{ t("nowPlaying.lyricsLoading") }}</div>
       <div v-else-if="lyricsError" class="np-lyrics-status">{{ lyricsError }}</div>
@@ -435,7 +446,7 @@ watch(coverSrc, (src) => {
               v-for="(cue, ci) in line.cues"
               :key="ci"
               class="np-cue"
-              :style="{ '--cue-progress': cueProgress(line, i, ci) }"
+              :style="i === activeIdx ? undefined : { '--cue-progress': staticCueProgress(i) }"
             >{{ cue.value }}</span>
           </div>
           <div v-else class="np-lyric-original">{{ line.text }}</div>
@@ -512,21 +523,19 @@ watch(coverSrc, (src) => {
   color: var(--color-text-muted);
   font-size: 1rem;
 }
-.np-lyrics-scroll {
-  scroll-behavior: smooth;
-}
-.np-lyrics-spacer { height: 40vh; }
+.np-lyrics-spacer { height: 40vh; flex: none; }
 .np-lyric-line {
   padding: 0.6rem 1rem;
   text-align: center;
   transition: opacity 0.3s, color 0.3s, transform 0.3s;
+  transform-origin: center;
   opacity: 0.4;
 }
 .np-lyric-line.clickable { cursor: pointer; }
 .np-lyric-line.clickable:hover { opacity: 0.75; }
 .np-lyric-line.active {
   opacity: 1;
-  transform: scale(1.05);
+  transform: scale(1.12);
 }
 .np-lyric-original {
   font-size: 1.05rem;
@@ -536,7 +545,6 @@ watch(coverSrc, (src) => {
 .np-lyric-line.active .np-lyric-original {
   color: var(--color-accent-primary);
   font-weight: 500;
-  font-size: 1.2rem;
 }
 .np-lyric-translation {
   font-size: 0.9rem;
