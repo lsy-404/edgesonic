@@ -187,6 +187,14 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Safari blocks typing in fields that inherit user-select: none */
+input, textarea, [contenteditable]:not([contenteditable="false"]), pre, code {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 body .pb-progress-thumb { opacity: 1 !important; }
