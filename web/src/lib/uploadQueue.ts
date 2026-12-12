@@ -130,13 +130,8 @@ export function normalizeAudioOrder<T extends UploadFileLike>(items: UploadItem<
   return items;
 }
 
-export interface UploadGroup<I extends UploadItem> {
-  audio: I[];
-  lyrics: I[];
-}
-
-export function pairedUploadGroups<I extends UploadItem>(items: I[]): UploadGroup<I>[] {
-  const groups = new Map<string, UploadGroup<I>>();
+export function pairedUploadGroups<I extends UploadItem>(items: I[]): I[][] {
+  const groups = new Map<string, { audio: I[]; lyrics: I[] }>();
   for (const item of items) {
     if (item.kind !== "lyrics" || !item.pairedStem) continue;
     const key = item.relativeDir + "\0" + item.pairedStem;
@@ -148,33 +143,50 @@ export function pairedUploadGroups<I extends UploadItem>(items: I[]): UploadGrou
     if (item.kind !== "audio" && item.kind !== "variant" && item.kind !== "encrypted") continue;
     groups.get(item.relativeDir + "\0" + item.file.name.replace(/\.[^.]+$/, ""))?.audio.push(item);
   }
-  return [...groups.values()].filter(group => group.audio.length > 0);
+  // A failed audio upload must stop its sidecars from reaching an older track.
+  return [...groups.values()].filter(group => group.audio.length).map(group => [...group.audio, ...group.lyrics]);
 }
 
-export function pairedCandidateNames<I>(members: I[], stem: string, number: number, nameOf: (item: I) => string): string[] {
-  return members.map(item => {
-    const name = nameOf(item);
-    return stem + " (" + number + ")" + name.slice(name.lastIndexOf("."));
-  });
+export interface UploadLocation { name: string; path?: string }
+
+export function uploadKey({ name, path }: UploadLocation): string {
+  return path ? `${path}/${name}` : name;
 }
 
-export async function choosePairedNames<I>(
-  members: I[], stem: string, nameOf: (item: I) => string,
-  keyFor: (item: I, name: string) => string, reserved: Set<string>,
-  conflictsFor: (options: string[][]) => Promise<Set<string>>,
-): Promise<string[]> {
-  for (let start = 1; start <= 1000; start += 8) {
-    const options: string[][] = [];
-    for (let n = start; n < start + 8 && n <= 1000; n++) {
-      const names = pairedCandidateNames(members, stem, n, nameOf);
-      if (!names.some((name, index) => reserved.has(keyFor(members[index], name)))) options.push(names);
+export async function reservePairedNames(
+  groups: UploadLocation[][], reserved: Set<string>,
+  check: (files: UploadLocation[]) => Promise<{ key: string }[]>,
+) {
+  const pending = new Set(groups);
+  // Check the usual first suffix in one request, then probe more suffixes only for occupied names.
+  for (let start = 1; pending.size && start <= 1000;) {
+    const end = Math.min(1000, start + Math.min(start, 8) - 1);
+    const candidates = new Map<UploadLocation[], UploadLocation[][]>();
+    const batch: UploadLocation[] = [];
+    for (const group of pending) {
+      const stem = group[0].name.replace(/\.[^.]+$/, "");
+      const choices: UploadLocation[][] = [];
+      for (let n = start; n <= end; n++) {
+        const files = group.map(({ name, path }) => ({ path, name: stem + " (" + n + ")" + name.slice(name.lastIndexOf(".")) }));
+        if (files.some(file => reserved.has(uploadKey(file)))) continue;
+        choices.push(files);
+        batch.push(...files);
+      }
+      candidates.set(group, choices);
     }
-    if (!options.length) continue;
-    const conflicts = await conflictsFor(options);
-    const available = options.find(option => option.every((name, index) => !conflicts.has(keyFor(members[index], name))));
-    if (available) return available;
+    const conflicts = new Set(batch.length ? (await check(batch)).map(item => item.key) : []);
+    for (const [group, choices] of candidates) {
+      const available = choices.find(files => files.every(file => !conflicts.has(uploadKey(file)) && !reserved.has(uploadKey(file))));
+      if (!available) continue;
+      available.forEach((file, i) => {
+        group[i].name = file.name;
+        reserved.add(uploadKey(file));
+      });
+      pending.delete(group);
+    }
+    start = end + 1;
   }
-  throw new Error("No available renamed path");
+  if (pending.size) throw new Error("No available renamed path");
 }
 
 export function isUploadIncluded(item: UploadItem, options: { includeLyrics: boolean; includeVariants: boolean }) {

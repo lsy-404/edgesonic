@@ -19,8 +19,7 @@ export interface UploadPipelineOptions<T, O, G = never> {
   convert(item: T): Promise<O>;
   uploadConverted(item: T, output: O): Promise<void>;
   onConversionFailure(item: T, error: unknown): void;
-  groups?: G[];
-  runGroup?(group: G, resources: UploadResources): Promise<void>;
+  groups?: { items: G[]; run(group: G, resources: UploadResources): Promise<void> };
 }
 
 export class ConversionMemoryLimitError extends Error {
@@ -84,6 +83,7 @@ export async function runUploadPipeline<T, O, G = never>(options: UploadPipeline
   const uploads = new Semaphore(options.uploadConcurrency);
   const memory = new ByteGate(options.maxConversionBytes);
   const conversions = new Semaphore(options.conversionConcurrency);
+  const { groups } = options;
   const resources: UploadResources = {
     upload: work => uploads.run(work),
     convert: work => conversions.run(work),
@@ -111,7 +111,7 @@ export async function runUploadPipeline<T, O, G = never>(options: UploadPipeline
       try { await uploads.run(() => options.uploadConverted(item, output)); }
       finally { release(); }
     }), () => failed),
-    mapConcurrent(options.groups || [], options.uploadConcurrency, group => run(() => options.runGroup!(group, resources)), () => failed),
+    groups && mapConcurrent(groups.items, options.uploadConcurrency, group => run(() => groups.run(group, resources)), () => failed),
   ]);
   if (failed) throw failure;
 }

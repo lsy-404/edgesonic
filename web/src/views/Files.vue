@@ -9,7 +9,11 @@ import { useAuth, parseXmlAttrs, formatSize } from "../api";
 import DestinationPath from "../components/DestinationPath.vue";
 import { droppedFiles } from "../lib/dropFiles";
 import { mapConcurrent } from "../lib/concurrency";
-import { choosePairedNames, classifyUploadItems, ENCRYPTED_AUDIO_EXTENSIONS, isUploadIncluded, normalizeAudioOrder, pairedCandidateNames, pairedUploadGroups, suffixOf, uploadPathFor, type UploadGroup, type UploadItem } from "../lib/uploadQueue";
+import {
+  classifyUploadItems, ENCRYPTED_AUDIO_EXTENSIONS, isUploadIncluded, normalizeAudioOrder,
+  pairedUploadGroups, reservePairedNames, suffixOf, uploadKey, uploadPathFor,
+  type UploadItem, type UploadLocation,
+} from "../lib/uploadQueue";
 import { convertEncryptedFile, LocalFileConversionError } from "../lib/localAudioConvert";
 import { ConversionMemoryLimitError, runUploadPipeline, type UploadResources } from "../lib/uploadPipeline";
 import { compareDirectoryEntries, compareFileEntries, type FileSortDirection, type FileSortKey } from "../lib/fileSort";
@@ -84,7 +88,7 @@ const CONVERSION_CONCURRENCY = 2;
 const MAX_CONVERSION_BYTES = 256 * 1024 * 1024;
 type UploadConflictChoice = "skip" | "overwrite" | "rename" | "cancel";
 interface UploadConflictEntry { name: string; key: string }
-const uploadConflictModal = ref<{ files: UploadConflictEntry[] } | null>(null);
+const uploadConflictModal = ref<{ files: UploadConflictEntry[]; locked: boolean } | null>(null);
 let uploadConflictResolver: ((choice: UploadConflictChoice) => void) | null = null;
 let uploadConflictPromise: Promise<UploadConflictChoice> | null = null;
 
@@ -328,13 +332,13 @@ function isEncryptedUploadIncluded(item: LocalUploadItem) {
     (!!item.pairedDestination || encryptedUploadKind(item) !== "variant" || includeVariants.value);
 }
 
-function askUploadConflict(files: UploadConflictEntry[]): Promise<UploadConflictChoice> {
+function askUploadConflict(files: UploadConflictEntry[], locked = false): Promise<UploadConflictChoice> {
   if (uploadConflictPromise) {
     const known = new Set(uploadConflictModal.value?.files.map((file) => file.key) || []);
     uploadConflictModal.value?.files.push(...files.filter((file) => !known.has(file.key)));
     return uploadConflictPromise;
   }
-  uploadConflictModal.value = { files: [...files] };
+  uploadConflictModal.value = { files: [...files], locked };
   uploadConflictPromise = new Promise<UploadConflictChoice>((resolve) => { uploadConflictResolver = resolve; });
   return uploadConflictPromise;
 }
@@ -439,10 +443,23 @@ async function doUpload() {
     return;
   }
   const groups = pairedUploadGroups(selected);
-  const grouped = new Set(groups.flatMap(group => [...group.audio, ...group.lyrics]));
+  const grouped = new Set(groups.flat());
   const indexes = new Map(uploadQueue.value.map((item, index) => [item, index]));
   const indexOfItem = (item: LocalUploadItem) => indexes.get(item)!;
-  const pendingReady = ready.filter(item => !item.pairedDestination?.done);
+  const locationFor = (item: LocalUploadItem): UploadLocation => ({
+    name: item.pairedDestination?.name || item.uploadName || item.conversion?.outputName || item.file.name,
+    path: uploadPathFor(directory, item),
+  });
+  const check = async (files: UploadLocation[]) => {
+    const conflicts: UploadConflictEntry[] = [];
+    // Each path triggers a separate storage lookup on the server.
+    const batchSize = 32;
+    for (let i = 0; i < files.length; i += batchSize) {
+      const result = await checkUploadConflicts(target, files.slice(i, i + batchSize), sourceId);
+      conflicts.push(...result.conflicts);
+    }
+    return conflicts;
+  };
   const retained = new Set<LocalUploadItem>();
   const settled = new Set<LocalUploadItem>();
   if (!ready.length && !encrypted.length) { uploadMsg.value = t("files.selectFileFirst"); uploadErr.value = true; return; }
@@ -461,24 +478,23 @@ async function doUpload() {
   let pairedError = "";
   let conflictChoice: UploadConflictChoice | null = null;
   try {
-    const knownConflicts = pendingReady.length > 0
-      ? await checkUploadConflicts(target, pendingReady.map((item) => ({
-        name: item.pairedDestination?.name || item.uploadName || item.file.name,
-        path: uploadPathFor(directory, item),
-      })), sourceId)
-      : { items: [], conflicts: [] };
+    const known = selected.filter(item => item.kind !== "encrypted" || item.pairedDestination);
+    const pendingKnown = known.filter(item => !item.pairedDestination?.done);
+    const conflicts = await check(pendingKnown.map(locationFor));
+    const initialConflicts = new Set(conflicts.map(entry => entry.key));
+    const hasConflict = (item: LocalUploadItem) => initialConflicts.has(uploadKey(locationFor(item)));
     let readyToUpload = ready.filter(item => !grouped.has(item));
-    if (knownConflicts.conflicts.length > 0) {
-      conflictChoice = await askUploadConflict(knownConflicts.conflicts);
+    if (conflicts.length) {
+      const locked = pendingKnown.some(item => item.pairedDestination && hasConflict(item));
+      conflictChoice = await askUploadConflict(conflicts, locked);
       if (conflictChoice === "cancel") {
         resetQueue = false;
         uploadMsg.value = t("files.uploadConflict.cancelledBeforeStart");
         return;
       }
       if (conflictChoice === "skip") {
-        const conflictKeys = new Set(knownConflicts.conflicts.map((entry) => entry.key));
         readyToUpload = readyToUpload.filter((item) => {
-          if (!conflictKeys.has(joinPath(uploadPathFor(directory, item) || "", item.uploadName || item.file.name))) return true;
+          if (!hasConflict(item)) return true;
           uploadProgressList.value[indexOfItem(item)] = -2;
           uploadSkippedCount++;
           return false;
@@ -494,9 +510,9 @@ async function doUpload() {
         return null;
       }
       if (conflictChoice === "overwrite" || conflictChoice === "rename") return conflictChoice;
-      const checked = await checkUploadConflicts(target, [{ name: file.name, path: uploadPathFor(directory, item) }], sourceId);
-      if (checked.conflicts.length === 0) return "error";
-      if (conflictChoice === null) conflictChoice = await askUploadConflict(checked.conflicts);
+      const checked = await check([{ name: file.name, path: uploadPathFor(directory, item) }]);
+      if (!checked.length) return "error";
+      if (conflictChoice === null) conflictChoice = await askUploadConflict(checked);
       if (conflictChoice === "cancel") { uploadCancelled = true; retained.add(item); }
       if (conflictChoice === "skip" || conflictChoice === "cancel") {
         uploadProgressList.value[index] = -2;
@@ -601,28 +617,14 @@ async function doUpload() {
         return false;
       }
     };
-    const reserved = new Set(ready.map(item => joinPath(uploadPathFor(directory, item) || "", item.pairedDestination?.name || item.uploadName || item.file.name)));
-    const initialConflicts = new Set(knownConflicts.conflicts.map(entry => entry.key));
-    const firstChoices = new Map<UploadGroup<LocalUploadItem>, string[]>();
-    const candidatesToCheck: Array<{ name: string; path?: string }> = [];
+    const reserved = new Set(known.map(item => uploadKey(locationFor(item))));
+    const planned = new Map<LocalUploadItem[], UploadLocation[]>();
     if (conflictChoice === "rename") {
-      for (const group of groups.values()) {
-        const members = [...group.audio, ...group.lyrics];
-        if (group.audio.some(item => item.kind === "encrypted") || members.some(item => item.pairedDestination)) continue;
-        if (!members.some(item => initialConflicts.has(joinPath(uploadPathFor(directory, item) || "", item.uploadName || item.file.name)))) continue;
-        const stem = group.audio[0].file.name.replace(/\.[^.]+$/, "");
-        const names = pairedCandidateNames(members, stem, 1, item => item.uploadName || item.file.name);
-        if (names.some((name, index) => reserved.has(joinPath(uploadPathFor(directory, members[index]) || "", name)))) continue;
-        firstChoices.set(group, names);
-        for (let i = 0; i < members.length; i++) candidatesToCheck.push({ name: names[i], path: uploadPathFor(directory, members[i]) });
+      for (const members of groups) {
+        if (members.some(item => item.kind === "encrypted" || item.pairedDestination)) continue;
+        if (members.some(hasConflict)) planned.set(members, members.map(locationFor));
       }
-    }
-    const firstConflicts = candidatesToCheck.length
-      ? new Set((await checkUploadConflicts(target, candidatesToCheck, sourceId)).conflicts.map(item => item.key))
-      : new Set<string>();
-    for (const [group, names] of firstChoices) {
-      const members = [...group.audio, ...group.lyrics];
-      if (names.some((name, index) => firstConflicts.has(joinPath(uploadPathFor(directory, members[index]) || "", name)))) firstChoices.delete(group);
+      await reservePairedNames([...planned.values()], reserved, check);
     }
     async function convertItem(item: LocalUploadItem) {
       item.conversion = { ...item.conversion!, status: "converting", progress: 1 };
@@ -633,109 +635,65 @@ async function doUpload() {
       return result.file;
     }
 
-    async function processGroup(group: UploadGroup<LocalUploadItem>, resources: UploadResources) {
-      const members = [...group.audio, ...group.lyrics];
+    async function processGroup(members: LocalUploadItem[], resources: UploadResources) {
       const pending = members.filter(item => !item.pairedDestination?.done);
-      const keepGroup = () => {
-        if (!members.some(item => item.pairedDestination?.done)) {
-          for (const item of members) delete item.pairedDestination;
-        }
-        for (const item of members) retained.add(item);
-      };
-      if (uploadCancelled) {
-        keepGroup();
-        uploadSkippedCount += pending.length;
-        return;
-      }
-      const locked = members.some(item => item.pairedDestination);
-      if (locked && members.some(item => !item.pairedDestination || item.pairedDestination.source !== sourceKey || item.pairedDestination.directory !== directory)) {
-        keepGroup();
-        uploadFailedNames.value.push(group.audio[0].file.name);
-        pairedError = t("files.uploadConflict.pairDestinationChanged");
-        return;
-      }
-      const converted = new Map<LocalUploadItem, File>();
-      const convertedNames = new Map<LocalUploadItem, string>();
-      const encryptedItems = group.audio.filter(item => item.kind === "encrypted" && !item.pairedDestination?.done);
-      const conversionBytes = encryptedItems.reduce((sum, item) => sum + item.file.size, 0);
-      const keepConverted = !locked && conversionBytes <= MAX_CONVERSION_BYTES;
-      let releaseGroup: (() => void) | undefined;
-      try {
-        if (keepConverted && conversionBytes) releaseGroup = await resources.reserve(conversionBytes);
-        if (!locked) for (const item of encryptedItems) {
-          let release: (() => void) | undefined;
-          try {
-            if (!keepConverted) release = await resources.reserve(item.file.size);
-            const file = await resources.convert(() => convertItem(item));
-            convertedNames.set(item, file.name);
-            if (keepConverted) converted.set(item, file);
-          } catch (error) {
-            const failure = conversionErrorText(error);
-            item.conversion = { ...item.conversion!, status: "failed", progress: 0, error: failure.text, errorCode: failure.code };
-            pairedError = failure.text;
-            uploadFailedNames.value.push(item.file.name);
-            uploadProgressList.value[indexOfItem(item)] = -1;
-            uploadSkippedCount += pending.length - 1;
-            keepGroup();
-            return;
-          } finally { release?.(); }
-        }
-        const originalName = (item: LocalUploadItem) => item.pairedDestination?.name || item.uploadName || convertedNames.get(item) || item.file.name;
-        const pathFor = (item: LocalUploadItem) => uploadPathFor(directory, item);
-        const keyFor = (item: LocalUploadItem, name: string) => joinPath(pathFor(item) || "", name);
-        const originalFiles = members.map(item => ({ name: originalName(item), path: pathFor(item) }));
-        if (new Set(originalFiles.map((file, index) => keyFor(members[index], file.name))).size !== members.length) {
-          keepGroup();
-          uploadFailedNames.value.push(group.audio[0].file.name);
-          pairedError = t("files.uploadConflict.duplicatePair");
-          uploadSkippedCount += pending.length - 1;
-          return;
-        }
-        const pendingFiles = pending.map(item => ({ name: originalName(item), path: pathFor(item) }));
-        const checked = encryptedItems.length
-          ? await checkUploadConflicts(target, pendingFiles, sourceId)
-          : { conflicts: pendingFiles.filter(file => initialConflicts.has(joinPath(file.path || "", file.name))).map(file => ({ name: file.name, key: joinPath(file.path || "", file.name) })) };
-        if (checked.conflicts.length && conflictChoice === null) conflictChoice = await askUploadConflict(checked.conflicts);
-        if (conflictChoice === "cancel" || uploadCancelled) {
-          keepGroup();
-          uploadCancelled = true;
-          uploadSkippedCount += pending.length;
-          return;
-        }
-        if (checked.conflicts.length && conflictChoice === "skip") {
-          for (const item of members) settled.add(item);
-          uploadSkippedCount += pending.length;
-          return;
-        }
-        if (locked && checked.conflicts.length && conflictChoice === "rename") {
-          keepGroup();
-          uploadFailedNames.value.push(pending[0].file.name);
-          pairedError = t("files.uploadConflict.pairRetryConflict");
-          return;
-        }
-        let names = originalFiles.map(file => file.name);
-        if (checked.conflicts.length && conflictChoice === "rename") {
-          const stem = originalName(group.audio[0]).replace(/\.[^.]+$/, "");
-          names = firstChoices.get(group) || await choosePairedNames(members, stem, originalName, keyFor, reserved, async options => {
-            const files = options.flatMap(option => option.map((name, index) => ({ name, path: pathFor(members[index]) })));
-            return new Set((await checkUploadConflicts(target, files, sourceId)).conflicts.map(item => item.key));
-          });
-        }
-        for (let i = 0; i < members.length; i++) {
-          const item = members[i];
-          reserved.add(keyFor(item, names[i]));
-          item.pairedDestination ||= { source: sourceKey, directory, name: names[i], done: false };
-        }
-        let failed = false;
-        for (let i = 0; i < members.length; i++) {
-          const item = members[i];
-          if (item.pairedDestination!.done) continue;
-          if (failed || uploadCancelled) {
+      const locked = !!members[0].pairedDestination;
+      const stopGroup = (failed?: LocalUploadItem, skip = false) => {
+        const partial = members.some(item => item.pairedDestination?.done);
+        for (const item of members) {
+          if (!item.pairedDestination?.done && item !== failed) {
             uploadProgressList.value[indexOfItem(item)] = -2;
             uploadSkippedCount++;
-            failed = true;
-            continue;
           }
+          if (!partial) delete item.pairedDestination;
+          (skip ? settled : retained).add(item);
+        }
+      };
+      if (uploadCancelled) return stopGroup();
+
+      const encryptedItems = pending.filter(item => item.kind === "encrypted");
+      const bytes = encryptedItems.reduce((sum, item) => sum + item.file.size, 0);
+      const keepConverted = !locked && bytes <= MAX_CONVERSION_BYTES;
+      const converted = new Map<LocalUploadItem, File>();
+      let releaseGroup: (() => void) | undefined;
+      let current = pending[0];
+      try {
+        if (keepConverted && bytes) releaseGroup = await resources.reserve(bytes);
+        // Oversized groups discover output names one file at a time before transmitting any audio.
+        if (!locked) for (const item of encryptedItems) {
+          current = item;
+          const release = keepConverted ? undefined : await resources.reserve(item.file.size);
+          try {
+            const file = await resources.convert(() => convertItem(item));
+            if (keepConverted) converted.set(item, file);
+          } finally { release?.(); }
+        }
+
+        const files = planned.get(members) || members.map(locationFor);
+        if (new Set(files.map(uploadKey)).size !== members.length) {
+          throw new Error(t("files.uploadConflict.duplicatePair"));
+        }
+        let conflicting = pending.some(hasConflict);
+        if (!locked && encryptedItems.length) {
+          const extra = await check(files);
+          conflicting = extra.length > 0;
+          if (conflicting && conflictChoice === null) conflictChoice = await askUploadConflict(extra);
+        }
+        if (conflictChoice === "cancel" || uploadCancelled) {
+          uploadCancelled = true;
+          return stopGroup();
+        }
+        if (conflicting && conflictChoice === "skip") return stopGroup(undefined, true);
+        if (conflicting && conflictChoice === "rename" && !planned.has(members)) {
+          await reservePairedNames([files], reserved, check);
+        }
+        members.forEach((item, i) => {
+          reserved.add(uploadKey(files[i]));
+          item.pairedDestination ??= { source: sourceKey, directory, name: files[i].name, done: false };
+        });
+        for (const item of pending) {
+          if (uploadCancelled) return stopGroup();
+          current = item;
           let release: (() => void) | undefined;
           try {
             let source = converted.get(item) || item.file;
@@ -743,40 +701,29 @@ async function doUpload() {
               release = await resources.reserve(item.file.size);
               source = await resources.convert(() => convertItem(item));
             }
-            const file = new File([source], names[i], { type: source.type, lastModified: source.lastModified });
+            const destination = item.pairedDestination!;
+            const file = destination.name === source.name ? source
+              : new File([source], destination.name, { type: source.type, lastModified: source.lastModified });
             const kind = item.kind === "encrypted" ? encryptedUploadKind(item) : item.kind;
             if (item.conversion) item.conversion.status = "uploading";
-            const ok = await resources.upload(() => uploadOne(item, indexOfItem(item), file, kind, conflictChoice === "overwrite" ? "overwrite" : "error"));
-            if (item.conversion) item.conversion.status = ok ? "uploaded" : "failed";
-            if (ok) item.pairedDestination!.done = true;
-            else failed = true;
-          } catch (error) {
-            const failure = conversionErrorText(error);
-            if (item.conversion) item.conversion = { ...item.conversion, status: "failed", error: failure.text, errorCode: failure.code };
-            pairedError = failure.text;
-            uploadFailedNames.value.push(item.file.name);
-            uploadProgressList.value[indexOfItem(item)] = -1;
-            failed = true;
+            const policy = conflictChoice === "overwrite" ? "overwrite" : "error";
+            const ok = await resources.upload(() => uploadOne(item, indexOfItem(item), file, kind, policy));
+            if (!ok) return stopGroup(item);
+            destination.done = true;
+            if (item.conversion) item.conversion.status = "uploaded";
           } finally { release?.(); }
         }
-        if (failed) keepGroup();
-        else for (const item of members) settled.add(item);
+        for (const item of members) settled.add(item);
+      } catch (error) {
+        pairedError = error instanceof ConversionMemoryLimitError || error instanceof LocalFileConversionError
+          ? conversionErrorText(error).text : error instanceof Error ? error.message : String(error);
+        uploadFailedNames.value.push(current.file.name);
+        uploadProgressList.value[indexOfItem(current)] = -1;
+        stopGroup(current);
       } finally { releaseGroup?.(); }
     }
     await runUploadPipeline({
-      groups,
-      runGroup: async (group, resources) => {
-        try { await processGroup(group, resources); }
-        catch (error) {
-          const members = [...group.audio, ...group.lyrics];
-          if (!members.some(item => item.pairedDestination?.done)) {
-            for (const item of members) delete item.pairedDestination;
-          }
-          for (const item of members) retained.add(item);
-          uploadFailedNames.value.push(group.audio[0].file.name);
-          pairedError = error instanceof Error ? error.message : String(error);
-        }
-      },
+      groups: { items: groups, run: processGroup },
       ready: readyToUpload.map((item) => ({ item, index: indexOfItem(item) })),
       encrypted: encrypted.filter(item => !uploadCancelled && !grouped.has(item)).map((item) => ({ item, index: indexOfItem(item) })),
       uploadConcurrency: UPLOAD_CONCURRENCY,
@@ -2056,12 +2003,12 @@ onBeforeUnmount(() => {
         <ul class="upload-conflict-list">
           <li v-for="file in uploadConflictModal.files" :key="file.key" :title="file.key">{{ file.key }}</li>
         </ul>
-        <p class="upload-conflict-hint">{{ t("files.uploadConflict.hint") }}</p>
+        <p class="upload-conflict-hint">{{ t(uploadConflictModal.locked ? "files.uploadConflict.pairRetryConflict" : "files.uploadConflict.hint") }}</p>
         <div class="modal-actions upload-conflict-actions">
           <button class="btn-secondary" @click="chooseUploadConflict('cancel')">{{ t("common.cancel") }}</button>
           <button class="btn-secondary" @click="chooseUploadConflict('skip')">{{ t("files.uploadConflict.skip") }}</button>
           <button class="btn-secondary" @click="chooseUploadConflict('overwrite')">{{ t("files.uploadConflict.overwrite") }}</button>
-          <button class="btn-primary" @click="chooseUploadConflict('rename')">{{ t("files.uploadConflict.rename") }}</button>
+          <button v-if="!uploadConflictModal.locked" class="btn-primary" @click="chooseUploadConflict('rename')">{{ t("files.uploadConflict.rename") }}</button>
         </div>
       </div>
     </div>

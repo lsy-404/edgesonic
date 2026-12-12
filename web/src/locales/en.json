@@ -661,7 +661,7 @@
     "uploadConflict": {
       "title": "Files already exist",
       "message": "The destination already contains {n} files with the same name. Choose how to handle this batch.",
-      "hint": "Replace overwrites existing files. Keep both uses one number for paired audio and lyrics; skipping a conflict skips the whole pair.",
+      "hint": "Replace overwrites existing files. Keep both adds the same number to the audio and its lyrics. Skip applies to the whole group.",
       "skip": "Skip existing",
       "overwrite": "Replace existing",
       "rename": "Keep both",
@@ -671,7 +671,7 @@
       "pairedRetained": "Incomplete files remain in the queue. Review them before retrying.",
       "duplicatePair": "Paired files have the same destination name. Review them before retrying.",
       "pairDestinationChanged": "Return to the original storage source and folder to retry paired files.",
-      "pairRetryConflict": "Paired audio is already uploaded. Replace or skip the existing lyric instead of renaming it alone.",
+      "pairRetryConflict": "Part of this group has already uploaded. Keep the original names to finish. Replace or skip the conflicting files, or cancel to resolve the conflict first.",
       "pairQueueLocked": "Finish the incomplete paired files before adding more files."
     },
     "source": "Source",
