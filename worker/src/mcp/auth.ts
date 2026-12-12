@@ -86,7 +86,7 @@ export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispa
     const origin = new URL(request.url).origin;
     const provider = new OAuthProvider<ProviderEnv>({
       apiRoute: "/mcp", authorizeEndpoint: "/authorize", tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
-      scopesSupported: [...MCP_SCOPES], requiredScopes: ["mcp:read"], resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+      scopesSupported: [...MCP_SCOPES], requiredScopes: [...MCP_SCOPES], resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
       apiHandler: { async fetch(req, e, context) {
         const auth = context as typeof context & { props: GrantProps; auth: { scope: string[] } };
         try {
