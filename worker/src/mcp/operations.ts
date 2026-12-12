@@ -5,6 +5,8 @@ import { withMcpPrincipal } from "./context";
 export type AppDispatch = (request: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
 
 const routes: Record<string, string> = {
+  "POST /edgesonic/transcode/start": "mcp:write",
+  "GET /rest/download": "mcp:read",
   "GET /rest/search3": "mcp:read",
   "GET /rest/getSong": "mcp:read",
   "GET /rest/getAlbum": "mcp:read",

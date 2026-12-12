@@ -60,13 +60,20 @@ async function livePrincipal(env: Env, url: string, props: GrantProps, scopes: s
   return { user, scopes: effective };
 }
 
+const scopeLabels: Record<string, string> = {
+  "mcp:read": "Search, inspect and download music / 搜索、检查和下载音乐",
+  "mcp:upload": "Upload files and submit tags / 上传文件和提交标签",
+  "mcp:write": "Edit metadata, organize files and transcode / 修改元数据、整理文件和转码",
+  "mcp:delete": "Permanently delete or overwrite files / 永久删除或覆盖文件",
+};
+
 function consentPage(details: ConsentDescription, handle: string): string {
   const scopes = [...new Set(["mcp:read", ...details.scope])].filter(s => (MCP_SCOPES as readonly string[]).includes(s));
   return `<!doctype html><meta charset="utf-8"><title>Authorize MCP</title><h1>Allow ${escape(details.clientName)}?</h1>
 <p>${details.clientDomain ? `Published by ${escape(details.clientDomain)}.` : "This application's name is not verified."} Access will be sent to ${escape(details.redirectHost)}.</p>
 ${details.redirectIsLoopback ? "<p>This grants access to an application on your computer. Continue only if you started this request.</p>" : ""}
 <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
-${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" ? "" : " checked"}> ${escape(s)}</label><br>`).join("")}
+${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
 <button name="decision" value="approve">Allow</button><button name="decision" value="deny">Deny</button></form>`;
 }
 

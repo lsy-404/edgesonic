@@ -54,9 +54,9 @@ export const transcodeRoutes = new Hono<{
 // suitable instance is found. Mirrors the adapter dispatch in media.ts but
 // stripped down: transcode never participates in proxy chains and never
 // honours Range (ffmpeg consumes the whole file).
-async function openSourceStream(env: Env, instanceId: string): Promise<{ body: ReadableStream<Uint8Array>; contentType: string } | null> {
+async function openSourceStream(env: Env, masterId: string): Promise<{ instanceId: string; body: ReadableStream<Uint8Array>; contentType: string } | null> {
   const queries = createQueries(env.DB);
-  const instances = await queries.getSongInstances(instanceId);
+  const instances = await queries.getSongInstances(masterId);
   if (instances.length === 0) return null;
   // Prefer a local R2 lossless instance; otherwise pick the first.
   const selected = instances.find((i) => i.suffix === "flac") ?? instances[0];
@@ -65,15 +65,15 @@ async function openSourceStream(env: Env, instanceId: string): Promise<{ body: R
   switch (parsed.scheme) {
     case "r2": {
       const r = await createR2Adapter(env.MUSIC_BUCKET).stream(selected.storage_uri);
-      return r.body ? { body: r.body, contentType: r.contentType } : null;
+      return r.body ? { instanceId: selected.id, body: r.body, contentType: r.contentType } : null;
     }
     case "url": {
       const r = await urlAdapter.stream(selected.storage_uri);
-      return r.body ? { body: r.body, contentType: r.contentType } : null;
+      return r.body ? { instanceId: selected.id, body: r.body, contentType: r.contentType } : null;
     }
     case "webdav": {
       const r = await createWebDAVAdapter(env.DB, env).stream(selected.storage_uri);
-      return r.body ? { body: r.body, contentType: r.contentType } : null;
+      return r.body ? { instanceId: selected.id, body: r.body, contentType: r.contentType } : null;
     }
     default:
       // subsonic-upstream is intentionally excluded — we never re-transcode a
@@ -158,7 +158,7 @@ transcodeRoutes.post("/transcode/start", permissionMiddleware("manage_sources"),
   const queries = createQueries(env.DB);
   await queries.insertTranscodeJob({
     id: jobId,
-    instanceId: body.id,
+    instanceId: source.instanceId,
     profile: profile.id,
     profileId: profile.id,
     engine: kind,

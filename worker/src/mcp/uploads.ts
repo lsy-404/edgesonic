@@ -6,7 +6,7 @@ import { applyUploadMetadata, type SubmittedMetadata } from "../endpoints/tag/su
 import { isDemoMode } from "../utils/demoMode";
 
 export interface UploadInput {
-  name: string; path?: string; source?: "r2" | "webdav";
+  name: string; profiles?: string[]; path?: string; source?: "r2" | "webdav";
   conflict?: "error" | "overwrite" | "rename"; size: number; contentType?: string;
 }
 interface UploadTicket {
@@ -49,7 +49,7 @@ async function ticketFor(env: Env, principal: McpPrincipal, id: string): Promise
 export async function finishUpload(env: Env, principal: McpPrincipal, id: string) {
   const ticket = await ticketFor(env, principal, id);
   if (ticket.state !== "completed") throw new McpOperationError(`Upload ${ticket.state}`, 409, ticket.result);
-  return { ...ticket.result, uploadId: id };
+  return { ...ticket.result, uploadId: id, ...(ticket.input.profiles ? { requestedProfiles: [...new Set(ticket.input.profiles)] } : {}) };
 }
 
 export async function receiveUpload(request: Request, env: Env, ctx: ExecutionContext, principal: McpPrincipal, dispatch: AppDispatch): Promise<Response> {
@@ -68,6 +68,7 @@ export async function receiveUpload(request: Request, env: Env, ctx: ExecutionCo
   url.searchParams.set("source", ticket.input.source || "r2");
   url.searchParams.set("conflict", ticket.input.conflict || "error");
   url.searchParams.set("metadata", "direct");
+  if (ticket.input.profiles?.length) url.searchParams.set("profiles", [...new Set(ticket.input.profiles)].join(","));
   const headers = new Headers({ "Content-Length": String(ticket.input.size), "Content-Type": ticket.input.contentType || "application/octet-stream" });
   let result: Record<string, unknown>;
   let status = 200;

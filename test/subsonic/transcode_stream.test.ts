@@ -18,7 +18,7 @@
 //  1. /rest/stream?format=wav transcodes a lossless source but does not expand
 //     a lossy source into a lossless container
 //  2. preBakeProfile() sandbox/external path: transcodes synchronously and
-//     registers a cache/transcoded/ song_instances row (mirrors
+//     registers a transcoded song_instances row (mirrors
 //     work_upload.ts's browser_pool registration so /rest/stream's
 //     findTranscodedInstance cache hits regardless of which engine produced
 //     the file)
@@ -31,6 +31,7 @@
 //
 // Run: pnpm exec tsx test/subsonic/transcode_stream.test.ts
 
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { mediaRoutes, resolveStreamRequest } from "../../worker/src/endpoints/subsonic/media";
@@ -89,40 +90,9 @@ function makeD1(sqlite: DatabaseSync): any {
 
 function buildDb() {
   const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../../worker/migrations/Schema.sql", import.meta.url), "utf8"));
   sqlite.exec(`
-    CREATE TABLE song_masters (
-      id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL,
-      title TEXT NOT NULL, duration INTEGER,
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE song_instances (
-      id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT,
-      storage_uri TEXT NOT NULL, suffix TEXT, content_type TEXT,
-      size INTEGER, bit_rate INTEGER, duration INTEGER,
-      tag_scanned INTEGER DEFAULT 0, source_type TEXT,
-      parent_instance_id TEXT, transcode_profile TEXT, missing INTEGER DEFAULT 0,
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE albums (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT,
-      cover_r2_key TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE artists (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT,
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE feature_strings (
-      key TEXT PRIMARY KEY, value TEXT NOT NULL, description TEXT, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE work_queue (
-      id TEXT PRIMARY KEY, task_type TEXT NOT NULL, payload TEXT NOT NULL,
-      required_caps TEXT, priority INTEGER NOT NULL DEFAULT 5,
-      status TEXT NOT NULL DEFAULT 'queued', claimed_by TEXT, claimed_at INTEGER,
-      heartbeat_at INTEGER, result_json TEXT, error_message TEXT,
-      attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
-      created_at INTEGER NOT NULL DEFAULT 0, expires_at INTEGER
-    );
-
+    INSERT OR IGNORE INTO storage_sources (id, type, name, base_url) VALUES ('r2-local', 'r2', 'Local', '');
     INSERT INTO artists (id, name) VALUES ('ar-1', 'Artist One');
     INSERT INTO albums (id, name) VALUES ('al-1', 'Album One');
     INSERT INTO song_masters (id, album_id, artist_id, title, duration)
@@ -244,8 +214,8 @@ async function main() {
     await preBakeProfile(env, "http://test", "si-1", "mp3-128k");
     __setEngineFactoryForTest(null);
 
-    const r2Key = "cache/transcoded/si-1_mp3-128k.mp3";
-    assert(bucket._map.has(r2Key), `R2 object written at ${r2Key}`);
+    const r2Key = [...bucket._map.keys()].find(key => key !== "music/track.mp3");
+    assert(!!r2Key && bucket._map.has(r2Key), `R2 object written at ${r2Key}`);
     const row = sqlite.prepare(
       "SELECT * FROM song_instances WHERE parent_instance_id = 'si-1' AND transcode_profile = 'mp3-128k'",
     ).get() as any;
@@ -270,7 +240,7 @@ async function main() {
     assert(payload.instanceId === "si-1", "payload.instanceId = si-1");
     // browser_pool never transcodes synchronously — no R2 write, no registered
     // song_instances row at enqueue time (that happens later via /work/upload).
-    assert(!bucket._map.has("cache/transcoded/si-1_flac-lossless.flac"), "no R2 write at enqueue time");
+    assert(bucket._map.size === 1, "no R2 write at enqueue time");
   }
 
   console.log("\n4. preBakeProfile — no-op for unknown profile id / disabled engine");

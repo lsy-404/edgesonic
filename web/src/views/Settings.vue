@@ -1447,6 +1447,7 @@ async function onResetFailedWork() {
 // enable_activation gets a dedicated toggle next to the gate-mode picker, so
 // it is filtered out of the generic flag list below.
 const activationFeature = computed(() => features.value.find((f) => f.key === "enable_activation") ?? null);
+const mcpEndpoint = new URL("/mcp", window.location.origin).href;
 const genericFeatures = computed(() => features.value.filter((f) => f.key !== "enable_activation"));
 
 // Flags carry a raw key and a database-authored description. Prefer a
@@ -2928,6 +2929,10 @@ onMounted(() => {
               <div class="feature-info">
                 <span class="feature-name">{{ featureName(f.key) }}</span>
                 <span class="feature-desc">{{ featureDesc(f) }}</span>
+                <template v-if="f.key === 'mcp_enabled'">
+                  <code class="mcp-endpoint">{{ mcpEndpoint }}</code>
+                  <span class="feature-desc">{{ t("settings.featureKeys.mcp_enabled.connect") }}</span>
+                </template>
               </div>
               <FluentSwitch
                 :aria-label="featureName(f.key)"
@@ -3225,6 +3230,7 @@ onMounted(() => {
   font-weight: 600;
   color: var(--color-text-primary);
 }
+.mcp-endpoint { overflow-wrap: anywhere; user-select: all; font-size: var(--fs-sm); }
 .feature-desc { font-size: var(--fs-sm); color: var(--color-text-secondary); }
 
 /* --- Sessions table --- */

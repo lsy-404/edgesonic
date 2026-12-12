@@ -1720,6 +1720,7 @@
     },
     "featureKeys": {
       "mcp_enabled": {
+        "connect": "Enable the server and sign in here first. Add this URL to a Streamable HTTP client with OAuth and grant only the scopes you need. Use the local bridge for files on your device.",
         "name": "MCP server",
         "desc": "Allow authenticated AI clients to search, organize and upload files. Deletion is off by default and requires separate authorization."
       },

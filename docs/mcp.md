@@ -4,6 +4,32 @@ EdgeSonic provides a remote MCP endpoint at `/mcp` and a local stdio bridge. The
 
 Enable **Settings → System → Feature Flags → MCP server** (`mcp_enabled`). It is off by default. No additional keys or resource bindings are required; clients sign in through the existing EdgeSonic account. Turning it off blocks MCP access and new authorization; existing grants can still be viewed and revoked.
 
+## 连接与授权
+
+在 **设置 → 系统 → 功能开关 → MCP 服务** 中启用服务，复制开关下显示的地址。先在同一个浏览器登录 EdgeSonic，再在客户端选择 Streamable HTTP、OAuth 和该地址。远程客户端只需要服务地址，例如 `https://your-edgesonic.example/mcp`。不要把浏览器 Cookie 或密码填入客户端。
+
+客户端通过 OAuth 发现端点、动态注册和 PKCE 完成授权。授权页会显示客户端名称、回调目标和请求范围。授权后运行 `tools/list` 检查可见工具。服务关闭时返回 404，启用后未授权请求返回 401。登录过期时先重新登录，再从客户端发起授权。
+
+| 授权范围 | 可执行的操作 |
+| --- | --- |
+| `mcp:read` | 搜索、读取、列出缺失字段和疑似重复、下载。候选查询还需标签编辑权限。 |
+| `mcp:upload` | 上传文件、提交本地解析的标签、请求上传后转码。 |
+| `mcp:write` | 修改标签、移动、复制、整理文件、请求已入库歌曲转码。 |
+| `mcp:delete` | 删除或覆盖 R2 文件。默认不勾选，需要管理员和删除权限。 |
+
+每个工具还受当前账号权限约束。已登录的用户可通过同源会话调用 `GET /edgesonic/mcp/grants` 查看授权，并向 `POST /edgesonic/mcp/grants/revoke` 提交 JSON `{"grantId":"…"}` 撤销指定授权。
+
+## 给音乐库代理的指令示例
+
+> 从已连接的网易云来源或导出的收藏清单读取曲目，按标题、歌手、专辑和版本与 EdgeSonic 比对。跳过已存在的曲目。把能取得的音频保存在本地音乐目录，上传原件并请求 MP3 128 kbps 播放副本。列出未取得的歌曲。检查全库，只补缺失的歌词和封面，版本不确定的单独列出。汇报入库、转码请求、写回失败和待确认的重复组，不要删除文件。
+
+1. 网易云元数据源只提供候选信息。私人收藏和音频需要另一个已授权的来源或本地文件。用 `search_library` 比对，用 `upload_local_file` 上传，例如 `{"localPath":"imports/song.flac","path":"music/imports","applyUploadMetadata":true,"profiles":["mp3-128k"]}`。先配置下方本地桥接。若无需播放副本，省略 profiles。
+2. 调用 `list_missing_metadata` 并传入 `{"fields":["lyrics","cover"],"limit":100,"offset":0}`。命中任意所选缺失项即返回。先按 nextOffset 取完所有页，再逐曲修改，避免修改后分页跳项。按入库歌词与曲目或专辑封面判断，未解析的文件不会计入。
+3. 用 `search_metadata_candidates` 和 `resolve_metadata_candidate` 核对版本。只将已确认的缺失字段传给 `update_metadata`。歌词用 tags.lyrics，封面用候选的 coverUrl。只改封面时传空对象 tags。检查 files 中的写回结果，再次查询缺失项。
+4. `list_duplicate_candidates` 分页返回候选组、置信度和音频数据比对结果。逐组核实原版、现场版和伴奏等差异。`organize_files` 默认预览。删除不会随查询或整理自动执行。
+
+## Local bridge
+
 From a source checkout, install the workspace dependencies with `pnpm install`. Configure your MCP client to launch the bridge with Node and the checkout's `tsx` CLI. For example, replace the paths with absolute paths on your computer:
 
 ```json
@@ -28,6 +54,7 @@ The additional local tools are:
 - `search_metadata_local`: search providers directly from the local computer, optionally choosing sources.
 - `resolve_metadata_local`: resolve a result returned by local search.
 - `read_local_metadata`: read recognized tags from a local file.
+- `download_local_file` saves a song or instance by `id` to a new `localPath` beneath the configured root. The parent must exist. Set `profile` for a converted copy of a song. A queued response creates no local file.
 - `upload_local_file`: stream a local file to the server. Set `applyUploadMetadata` to submit recognized local tags as part of the upload. The response reports upload and metadata submission separately, so an upload is not mistaken for a failure if metadata submission fails.
 
 The bridge accepts upload tickets only for the configured server's `/mcp/upload/` endpoint and does not follow redirects. File deletion, when available, requires the corresponding remote permission.
@@ -36,10 +63,14 @@ The bridge accepts upload tickets only for the configured server's `/mcp/upload/
 
 Run the protocol and permission tests with `pnpm run test:mcp`. The real local Worker smoke check is documented in `test/mcp-runtime/README.md`.
 
-Remote tools include `search_library`, `get_metadata`, `get_album`, `list_files`, `get_song_files`, `search_metadata_candidates`, `resolve_metadata_candidate`, `update_metadata`, `batch_update_metadata`, `organize_files`, `create_folder`, `move_file`, `copy_file`, `move_folder`, `create_upload`, `finish_upload`, and `submit_upload_metadata`. They are listed according to both granted scopes and current EdgeSonic permissions. `delete_file` and `delete_folder` additionally require explicitly granted `mcp:delete`, delete permission, and an administrator account. Upload policy `overwrite` also requires deletion access; the default policy is `error`.
+Use `download_file` for an original and `transcode_file` for a converted copy. Send the returned method (GET or POST) to downloadUrl with the same bearer token. Transcoding needs a song ID, download and source management permissions, and an enabled engine. A browser pool may return a queued job instead of audio. For uploads, pass optional profiles such as ["mp3-128k"] to create_upload or upload_local_file. The original is preserved. requestedProfiles records requested conversions, not completion.
+
+Use `list_missing_metadata` and `list_duplicate_candidates` with limit and offset. The former accepts fields from title, artist, album, lyrics and cover. A provider coverUrl in update_metadata must be an HTTPS JPEG or PNG from an allowed provider, at most 200,000 bytes. Use coverData and coverMime for inline artwork instead.
+
+Other remote tools include `search_library`, `get_metadata`, `get_album`, `list_files`, `get_song_files`, `search_metadata_candidates`, `resolve_metadata_candidate`, `update_metadata`, `batch_update_metadata`, `organize_files`, `create_folder`, `move_file`, `copy_file`, `move_folder`, `create_upload`, `finish_upload`, and `submit_upload_metadata`. They are listed according to both granted scopes and current EdgeSonic permissions. `delete_file` and `delete_folder` additionally require explicitly granted `mcp:delete`, delete permission, and an administrator account. Upload policy `overwrite` also requires deletion access; the default policy is `error`.
 
 `organize_files` defaults to a preview (`dryRun: true`); set `dryRun: false` to apply. Single-file and directory moves use logical R2 paths. Template organization also supports WebDAV servers with MOVE support and refuses destination conflicts. Deletion is currently R2-only.
 
-Cloud metadata queries also accept authenticated JSON `POST /mcp/metadata/search` with `{ "query": "artist title", "sources": ["lrc", "netease"], "limit": 10 }`, or `POST /mcp/metadata/resolve` with `{ "result": <candidate> }`. They require `mcp:read` and `edit_tags`, run on the server, and return provider errors alongside results. Queries never apply candidates automatically. Use `update_metadata` with selected fields, or `batch_update_metadata` for one patch across multiple tracks. Embedded tag write results are separate from catalog updates; currently MP3/FLAC up to 80 MiB on writable R2/WebDAV support rewriting.
+Cloud metadata queries also accept authenticated JSON `POST /mcp/metadata/search` with `{ "query": "artist title", "sources": ["lrc", "netease"], "limit": 10 }`, or `POST /mcp/metadata/resolve` with `{ "result": <candidate> }`. They require `mcp:read` and `edit_tags`, run on the server, and return provider errors alongside results. Queries never apply candidates automatically. Use `update_metadata` with selected fields, or `batch_update_metadata` for one patch across multiple tracks. Embedded tag write results are separate from catalog updates; currently MP3/FLAC/WAV/M4A/MP4 up to 80 MiB on writable R2/WebDAV support rewriting.
 
 Uploads use `create_upload` → authenticated PUT with the exact `Content-Length` → `finish_upload`. Tickets expire after one hour and permit one transfer. `submit_upload_metadata` accepts the upload ID and parsed fields, including duration and audio properties. The local bridge submits these when `applyUploadMetadata` is true. A queued upload metadata status is not complete until an executor processes it; metadata query tools themselves never need that executor.

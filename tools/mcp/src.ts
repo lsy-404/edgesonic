@@ -1,4 +1,5 @@
-import { realpath, open } from 'node:fs/promises';
+import { realpath, open, unlink } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { parseStream } from 'music-metadata';
@@ -18,7 +19,8 @@ const localTools = [
   { name: 'search_metadata_local', description: 'Search metadata providers directly from this computer.', inputSchema: schema({ query: str, sources: { type: 'array', items: str }, current: { type: 'object' }, limit: { type: 'integer', minimum: 1 } }, ['query']) },
   { name: 'resolve_metadata_local', description: 'Resolve a result from search_metadata_local.', inputSchema: schema({ result: { type: 'object' } }, ['result']) },
   { name: 'read_local_metadata', description: 'Read tags from a file under EDGESONIC_LOCAL_ROOT.', inputSchema: schema({ localPath: str }, ['localPath']) },
-  { name: 'upload_local_file', description: 'Stream a local file to EdgeSonic; optionally submit its tags.', inputSchema: schema({ localPath: str, path: str, source: { enum: ['r2', 'webdav'] }, conflict: { enum: ['error', 'overwrite', 'rename'] }, applyUploadMetadata: { type: 'boolean' } }, ['localPath']) },
+  { name: 'download_local_file', description: 'Download an EdgeSonic file under EDGESONIC_LOCAL_ROOT without overwriting. Optional profile uses transcode_file with a song ID. A queued job does not create a local file.', inputSchema: schema({ id: str, localPath: str, profile: str }, ['id', 'localPath']) },
+  { name: 'upload_local_file', description: 'Stream a local file to EdgeSonic; optionally submit tags and request background transcodes using profiles from create_upload.', inputSchema: schema({ localPath: str, path: str, source: { enum: ['r2', 'webdav'] }, conflict: { enum: ['error', 'overwrite', 'rename'] }, profiles: { type: 'array', items: str, minItems: 1, uniqueItems: true }, applyUploadMetadata: { type: 'boolean' } }, ['localPath']) },
 ];
 
 function validateLocalArguments(name: string, args: Record<string, unknown>) {
@@ -26,18 +28,21 @@ function validateLocalArguments(name: string, args: Record<string, unknown>) {
     search_metadata_local: ['query', 'sources', 'current', 'limit'],
     resolve_metadata_local: ['result'],
     read_local_metadata: ['localPath'],
-    upload_local_file: ['localPath', 'path', 'source', 'conflict', 'applyUploadMetadata'],
+    download_local_file: ['id', 'localPath', 'profile'],
+    upload_local_file: ['localPath', 'path', 'source', 'conflict', 'profiles', 'applyUploadMetadata'],
   };
   const keys = allowed[name];
   if (!keys) return;
   if (Object.keys(args).some(key => !keys.includes(key))) throw new Error('Unexpected tool argument');
-  if (name === 'read_local_metadata' || name === 'upload_local_file') {
+  if (name === 'read_local_metadata' || name === 'upload_local_file' || name === 'download_local_file') {
     if (typeof args.localPath !== 'string' || !args.localPath) throw new Error('localPath must be a nonempty string');
   }
+  if (name === 'download_local_file' && (typeof args.id !== 'string' || !args.id)) throw new Error('id must be a nonempty string');
   if (name === 'upload_local_file') {
     if (args.path !== undefined && typeof args.path !== 'string') throw new Error('path must be a string');
     if (args.source !== undefined && args.source !== 'r2' && args.source !== 'webdav') throw new Error('Invalid source');
     if (args.conflict !== undefined && args.conflict !== 'error' && args.conflict !== 'overwrite' && args.conflict !== 'rename') throw new Error('Invalid conflict');
+    if (args.profiles !== undefined && (!Array.isArray(args.profiles) || !args.profiles.length || args.profiles.some(p => typeof p !== 'string' || !p))) throw new Error('Invalid profiles');
     if (args.applyUploadMetadata !== undefined && typeof args.applyUploadMetadata !== 'boolean') throw new Error('applyUploadMetadata must be a boolean');
   }
 }
@@ -54,6 +59,26 @@ export async function openLocalFile(root: string | undefined, localPath: unknown
     if (!stat.isFile()) throw new Error('Local path must be a regular file');
     return { file, stat, target };
   } catch (error) { await file.close(); throw error; }
+}
+
+export async function createLocalFile(root: string | undefined, localPath: unknown) {
+  if (!root) throw new Error('EDGESONIC_LOCAL_ROOT must be configured for local file access');
+  if (typeof localPath !== 'string' || !localPath) throw new Error('localPath is required');
+  const base = await realpath(root);
+  const requested = path.resolve(base, localPath);
+  const parent = await realpath(path.dirname(requested));
+  const relative = path.relative(base, parent);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || requested === base) throw new Error('Local file is outside EDGESONIC_LOCAL_ROOT');
+  const target = path.join(parent, path.basename(requested));
+  const file = await open(target, 'wx');
+  return { file, target };
+}
+
+export function downloadUrl(base: URL, raw: unknown, id: unknown, profile?: string): URL {
+  if (typeof raw !== 'string' || typeof id !== 'string' || !id) throw new Error('Invalid download ticket');
+  const url = new URL(raw, base);
+  if (url.origin !== base.origin || url.username || url.password || url.hash || url.search !== (profile ? "?" + new URLSearchParams({ profile }) : "") || url.pathname !== `/mcp/download/${encodeURIComponent(id)}`) throw new Error('Invalid download URL');
+  return url;
 }
 
 export function uploadUrl(base: URL, raw: unknown, uploadId: unknown): URL {
@@ -137,6 +162,33 @@ export async function start() {
       validateLocalArguments(params.name, args);
       if (params.name === 'search_metadata_local') return text(await searchMetadata(args as unknown as Parameters<typeof searchMetadata>[0]));
       if (params.name === 'resolve_metadata_local') return text(await resolveMetadata(args as unknown as Parameters<typeof resolveMetadata>[0]));
+      if (params.name === 'download_local_file') {
+        if (!remote || !base || !auth) throw new Error('Remote EdgeSonic is not configured');
+        const profile = args.profile;
+        if (profile !== undefined && (typeof profile !== 'string' || !profile)) throw new Error('Invalid profile');
+        const ticket = resultData(await authorized(() => remote!.callTool({ name: profile ? 'transcode_file' : 'download_file', arguments: { id: args.id, profile } }, undefined, { timeout: 120_000 })));
+        const source = downloadUrl(base, ticket.downloadUrl, args.id, profile);
+        if (ticket.method !== (profile ? 'POST' : 'GET')) throw new Error('Invalid download method');
+        const token = (await auth.tokens())?.access_token;
+        if (!token) throw new Error('Remote authorization is unavailable');
+        const response = await fetch(source, { method: profile ? "POST" : "GET", headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(1_800_000) });
+        if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error(`Download failed: HTTP ${response.status}`); }
+        if (response.headers.get('content-type')?.includes('application/json')) {
+          const job = await response.json();
+          if (profile && job.ok && job.status === 'queued') return text(job);
+          throw new Error('Expected audio data');
+        }
+        let opened: Awaited<ReturnType<typeof createLocalFile>>;
+        try { opened = await createLocalFile(process.env.EDGESONIC_LOCAL_ROOT, args.localPath); }
+        catch (error) { await response.body.cancel(); throw error; }
+        try {
+          await pipeline(Readable.fromWeb(response.body as any), opened.file.createWriteStream());
+        } catch (error) {
+          await unlink(opened.target);
+          throw error;
+        }
+        return text({ localPath: opened.target });
+      }
       if (params.name === 'read_local_metadata' || params.name === 'upload_local_file') {
         const opened = await openLocalFile(process.env.EDGESONIC_LOCAL_ROOT, args.localPath);
         try {
@@ -147,7 +199,7 @@ export async function start() {
             const metadataFile = await openLocalFile(process.env.EDGESONIC_LOCAL_ROOT, args.localPath);
             try { parsed = await tagsFromFile(metadataFile.file, metadataFile.stat.size); } finally { await metadataFile.file.close(); }
           }
-          const ticket = resultData(await authorized(() => remote!.callTool({ name: 'create_upload', arguments: { name: path.basename(opened.target), size: opened.stat.size, ...(args.path !== undefined ? { path: args.path } : {}), ...(args.source !== undefined ? { source: args.source } : {}), ...(args.conflict !== undefined ? { conflict: args.conflict } : {}) } }, undefined, { timeout: 120_000 })));
+          const ticket = resultData(await authorized(() => remote!.callTool({ name: 'create_upload', arguments: { name: path.basename(opened.target), size: opened.stat.size, ...(args.profiles ? { profiles: args.profiles } : {}), ...(args.path !== undefined ? { path: args.path } : {}), ...(args.source !== undefined ? { source: args.source } : {}), ...(args.conflict !== undefined ? { conflict: args.conflict } : {}) } }, undefined, { timeout: 120_000 })));
           const destination = uploadUrl(base, ticket.uploadUrl, ticket.uploadId);
           if (ticket.method !== 'PUT') throw new Error('Invalid upload method');
           await authorized(() => remote!.listTools(undefined, { timeout: 120_000 }));

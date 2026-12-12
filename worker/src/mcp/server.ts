@@ -7,7 +7,13 @@ import { findR2EntryByPath, updateR2EntryPath } from "../utils/storageResolver";
 import { invokeOperation, McpOperationError, type AppDispatch } from "./operations";
 import { createUpload, finishUpload, receiveUpload, submitUploadMetadata } from "./uploads";
 import { searchMetadata, resolveMetadata } from "./metadata";
+import { readBoundedImage } from "../../../shared/scrape/cover";
+import { DEFAULT_PROFILES } from "../transcode/profiles";
+import { createDownload, receiveDownload } from "./download";
+import { listDuplicateCandidates, listMissingMetadata } from "./libraryChecks";
 
+const profileId = z.enum(DEFAULT_PROFILES.map(p => p.id));
+const page = z.object({ limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().nonnegative().default(0) }).strict();
 const id = z.string().min(1).max(200);
 const path = z.string().min(1).max(2000);
 const tags = z.object({
@@ -19,7 +25,7 @@ const tags = z.object({
 const sources = z.array(z.enum(["lrc", "netease", "qmusic", "kugou"])).min(1).max(4).optional();
 export const metadataSearchSchema = z.object({ query: z.string().trim().min(1).max(200), sources, limit: z.number().int().min(1).max(20).optional(), current: z.object({ title: z.string().max(200).optional(), artist: z.string().max(200).optional(), album: z.string().max(200).optional() }).strict().optional() }).strict();
 export const metadataResolveSchema = z.object({ result: z.object({ source: z.enum(["lrc", "netease", "qmusic", "kugou"]), songId: id, title: z.string().max(500), artist: z.string().max(500) }).passthrough() }).strict();
-export const uploadSchema = z.object({ name: z.string().min(1).max(255), path: z.string().max(2000).optional(), source: z.enum(["r2", "webdav"]).optional(), conflict: z.enum(["error", "overwrite", "rename"]).optional(), size: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), contentType: z.string().max(150).optional() }).strict();
+export const uploadSchema = z.object({ profiles: z.array(profileId).min(1).max(DEFAULT_PROFILES.length).optional(), name: z.string().min(1).max(255), path: z.string().max(2000).optional(), source: z.enum(["r2", "webdav"]).optional(), conflict: z.enum(["error", "overwrite", "rename"]).optional(), size: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), contentType: z.string().max(150).optional() }).strict();
 
 export async function createLibraryMcpServer(origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal, dispatch: AppDispatch) {
   const server = new McpServer({ name: "edgesonic", version: "1.0.0" });
@@ -45,6 +51,10 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
     if (!data.song) throw new McpOperationError("Song not found", 404);
     return data;
   }, true);
+  tool("list_missing_metadata", "mcp:read", ["browse"], "List tracks missing any selected catalog fields. Lyrics and song or album artwork are checked against indexed data. Collect all pages before editing.", page.extend({ fields: z.array(z.enum(["title", "artist", "album", "lyrics", "cover"])).min(1).max(5).optional() }), a => listMissingMetadata(env.DB, a), true);
+  tool("list_duplicate_candidates", "mcp:read", ["browse"], "List suspected duplicate recordings grouped by catalog diagnostics. Review versions before merging or deleting.", page, a => listDuplicateCandidates(env.DB, a), true);
+  tool("download_file", "mcp:read", ["download"], "Get an authenticated download URL for a song or instance ID. GET it with the same bearer token. Use download_local_file on the local bridge.", z.object({ id }).strict(), async a => createDownload(origin, a.id), true);
+  tool("transcode_file", "mcp:write", ["download", "manage_sources"], "Prepare a POST URL for an indexed song ID. POST with the same bearer token to stream converted audio or receive a queued job. Does not replace the original.", z.object({ id, profile: profileId }).strict(), async a => createDownload(origin, a.id, a.profile));
   tool("get_album", "mcp:read", ["browse"], "Read an album and its tracks.", z.object({ id }).strict(), a => api("GET", `/rest/getAlbum?id=${encodeURIComponent(a.id)}`), true);
   tool("list_files", "mcp:read", ["download"], "List a directory on R2 or a configured WebDAV source. Paths identify logical entries.", z.object({ source: z.string().max(200).default("r2"), path: z.string().max(2000).default(""), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(200).default(100) }).strict(), async a => {
     const data = await api("GET", `/storage/files/list?${new URLSearchParams({ source: a.source, path: a.path })}`);
@@ -54,8 +64,14 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
   tool("get_song_files", "mcp:read", ["manage_files"], "Find logical file paths for a catalog song.", z.object({ id }).strict(), a => api("GET", `/storage/files/song-locations?songId=${encodeURIComponent(a.id)}`), true);
   tool("search_metadata_candidates", "mcp:read", ["edit_tags"], "Query metadata providers in the cloud without a browser worker. Returns candidates and provider errors; does not modify the library.", metadataSearchSchema, async a => ({ ...await searchMetadata(env, a) }), true);
   tool("resolve_metadata_candidate", "mcp:read", ["edit_tags"], "Resolve a provider candidate and lyrics in the cloud. Select fields explicitly with update_metadata to apply.", metadataResolveSchema, async a => ({ result: await resolveMetadata(env, a) }), true);
-  tool("update_metadata", "mcp:write", ["edit_tags"], "Update catalog fields and attempt embedded tag writing. Inspect files[].written/reason separately from catalog success; embedded rewrites currently support MP3/FLAC up to 80 MiB on R2/WebDAV.", z.object({ id, tags, coverData: z.string().max(700000).optional(), coverMime: z.string().max(100).optional() }).strict(), a => api("POST", "/tag/write", a));
-  tool("batch_update_metadata", "mcp:write", ["edit_tags"], "Apply the same tag patch to up to 50 songs; returns individual results.", z.object({ ids: z.array(id).min(1).max(50), tags }).strict(), a => api("POST", "/tag/batchWrite", a));
+  tool("update_metadata", "mcp:write", ["edit_tags"], "Update catalog fields and attempt embedded tag writing. Pass a provider JPEG/PNG coverUrl or coverData, and tags: {} for artwork alone. Inspect files[].written/reason separately from catalog success; embedded rewrites currently support MP3/FLAC/WAV/M4A/MP4 up to 80 MiB on R2/WebDAV.", z.object({ id, tags, coverUrl: z.string().url().max(2048).optional(), coverData: z.string().max(700000).optional(), coverMime: z.string().max(100).optional() }).strict(), async ({ coverUrl, ...a }) => {
+    if (!coverUrl) return api("POST", "/tag/write", a);
+    if (a.coverData || a.coverMime) throw new McpOperationError("Supply either coverUrl or inline artwork");
+    const cover = await readBoundedImage(coverUrl, AbortSignal.timeout(12000), fetch);
+    if (!cover || !["image/jpeg", "image/png"].includes(cover.mime)) throw new McpOperationError("Expected an allowed provider JPEG or PNG up to 200000 bytes");
+    return api("POST", "/tag/write", { ...a, coverData: cover.data, coverMime: cover.mime });
+  });
+  tool("batch_update_metadata", "mcp:write", ["edit_tags"], "Apply the same tag patch to up to 50 songs; returns individual results.", z.object({ ids: z.array(id).min(1).max(50), tags }).strict(), a => api("POST", "/tag/batchWrite", { ids: a.ids, patch: a.tags }));
   tool("organize_files", "mcp:write", ["manage_files"], "Organize R2/WebDAV song files using a metadata template. Defaults to preview; set dryRun=false to apply. Returns per-instance skips and failures.", z.object({ ids: z.array(id).min(1).max(100), template: z.string().min(1).max(2000), source: z.enum(["r2", "webdav"]).optional(), dryRun: z.boolean().default(true) }).strict(), a => api("POST", "/tag/tidyFolder", a));
   tool("create_folder", "mcp:write", ["upload"], "Create a logical R2 folder.", z.object({ path }).strict(), a => api("POST", "/storage/files/mkdir", a));
   for (const name of ["move_file", "copy_file"] as const) tool(name, "mcp:write", ["upload"], `${name === "move_file" ? "Move or rename" : "Copy"} an R2 logical file; rejects destination conflicts.`, z.object({ path, dest: path }).strict(), async a => {
@@ -69,7 +85,7 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
     return { ok: true };
   });
   tool("move_folder", "mcp:write", ["upload"], "Move or rename a logical R2 directory.", z.object({ path, dest: path }).strict(), a => api("POST", "/storage/files/moveFolder", a));
-  tool("create_upload", "mcp:upload", ["upload"], "Create an expiring upload ticket. PUT the original file bytes to uploadUrl using the same bearer token and exact Content-Length, then call finish_upload. Bytes do not belong in MCP JSON.", uploadSchema, a => createUpload(env, principal, origin, a));
+  tool("create_upload", "mcp:upload", ["upload"], "Create an expiring upload ticket. Optional profiles request background transcoding after upload. PUT the original file bytes to uploadUrl using the same bearer token and exact Content-Length, then call finish_upload. Bytes do not belong in MCP JSON.", uploadSchema, a => createUpload(env, principal, origin, a));
   tool("finish_upload", "mcp:upload", ["upload"], "Read the stored upload result. A queued metadata status does not mean parsing is complete; submit local parsed tags or explicitly write retrieved fields.", z.object({ uploadId: id }).strict(), a => finishUpload(env, principal, a.uploadId));
   tool("submit_upload_metadata", "mcp:upload", ["upload"], "Apply parsed tags to this completed upload; does not rewrite the audio file.", z.object({ uploadId: id, tags: tags.extend({ duration: z.number().nonnegative().optional(), bitrate: z.number().nonnegative().optional(), sampleRate: z.number().nonnegative().optional(), channels: z.number().int().nonnegative().optional(), bitDepth: z.number().int().nonnegative().optional(), container: z.string().max(100).optional(), codec: z.string().max(100).optional() }) }).strict(), a => submitUploadMetadata(env, principal, a.uploadId, a.tags));
   if (principal.user.level >= 2) {
@@ -88,6 +104,11 @@ export function libraryMcpDispatcher(dispatch: AppDispatch) {
     const url = new URL(request.url);
     if (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) return new Response("Origin not allowed", { status: 403 });
     try {
+      if (url.pathname.startsWith("/mcp/download/")) {
+        const permissions = await getEffectivePermissions(env, principal.user);
+        if (!principal.scopes.includes("mcp:read") || !permissions.download) throw new McpOperationError("Download not authorized", 403);
+        return await receiveDownload(request, env, ctx, principal, dispatch);
+      }
       if (url.pathname.startsWith("/mcp/upload/")) {
         if (!principal.scopes.includes("mcp:upload")) throw new McpOperationError("Upload not authorized", 403);
         const permissions = await getEffectivePermissions(env, principal.user);

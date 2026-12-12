@@ -68,7 +68,7 @@ assert.equal(catalog.song.title, 'Runtime fixture');
 assert.equal(catalog.song.duration, 1);
 const changed = await call('update_metadata', { id: uploaded.id, tags: { title: 'Updated runtime fixture' } });
 assert.equal(changed.ok, true);
-assert.ok(changed.files.some(file => file.written === false && /wav/.test(file.reason)));
+assert.ok(changed.files.some(file => file.written === true));
 const movedPath = `music/runtime/moved-${name}`;
 await call('move_file', { path: `music/runtime/${name}`, dest: movedPath });
 const listed = await call('list_files', { path: 'music/runtime' });
