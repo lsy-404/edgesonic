@@ -9,6 +9,8 @@ import { useI18n } from "vue-i18n";
 import { useAuth, parseXmlAttrs, parseXmlInner, formatDuration } from "../api";
 import { usePlayerStore, type Track } from "../stores/player";
 import { useDetailStore } from "../stores/detail";
+import type { SongArtist, XmlSong } from "../lib/xmlAttrs";
+import SongArtistLinks from "../components/SongArtistLinks.vue";
 import TagEditor from "../components/TagEditor.vue";
 import { createRequestEpoch } from "../lib/requestEpoch";
 import Icon from "../components/Icon.vue";
@@ -513,7 +515,7 @@ async function openDisplayGroup(group: AlbumDisplayGroupSummary) {
   }
 }
 
-function mapSongRow(s: Record<string, string>): Track {
+function mapSongRow(s: XmlSong): Track {
   return {
     id: s.id || "",
     title: s.title || "",
@@ -525,6 +527,7 @@ function mapSongRow(s: Record<string, string>): Track {
     starredAt: s.starred || undefined,
     createdAt: s.created || undefined,
     artistId: s.artistId || undefined,
+    artists: s.artists,
     albumId: s.albumId || undefined,
   };
 }
@@ -1112,16 +1115,10 @@ async function openAlbum(album: Album) {
       createdAt: root.created || album.createdAt,
     };
     songs.value = parseXmlAttrs(xml, "song").map((s) => ({
-      id: s.id || "",
-      title: s.title || "",
+      ...mapSongRow(s),
       artist: s.artist || root.artist || album.artist,
       album: s.album || root.name || album.name,
       coverArt: s.coverArt || root.coverArt || album.coverArt || undefined,
-      duration: parseInt(s.duration || "0"),
-      starred: !!s.starred,
-      starredAt: s.starred || undefined,
-      createdAt: s.created || undefined,
-      artistId: s.artistId || undefined,
       albumId: s.albumId || root.id || album.id,
     }));
   } catch {
@@ -1157,9 +1154,8 @@ async function openAlbumById(albumId: string, albumName: string) {
   await openAlbum(album);
 }
 
-async function openArtistById(artistId: string, artistName: string) {
-  const artist: Artist = { id: artistId, name: artistName, albumCount: "", starred: false };
-  await openArtist(artist);
+async function openArtistById({ id, name }: SongArtist) {
+  await openArtist({ id, name, albumCount: "", starred: false });
 }
 
 const fileLocation = ref<InstanceType<typeof SongFileLocation> | null>(null);
@@ -1168,17 +1164,13 @@ function requestSongFileAction(song: Track, action: "view" | "delete") {
   void fileLocation.value?.request(song, action);
 }
 
-function parseArtists(artistStr: string): string[] {
-  return artistStr.split(/,|;/).map(a => a.trim()).filter(a => a.length > 0);
-}
-
 async function searchAndOpenArtist(artistName: string) {
   const query = artistName.trim();
   if (!query) return;
   resetSearchPages();
   await runSearch(query, "");
-  const matches = searchResults.value?.artists || [];
-  if (matches.length > 0) {
+  const matches = searchResults.value?.artists.filter((artist) => artist.name.trim() === query) || [];
+  if (matches.length === 1) {
     await openArtist(matches[0]);
     clearSearch();
   }
@@ -1796,12 +1788,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
       >
        <span class="song-no"><Icon v-if="player.current?.id === s.id && player.playing" name="play" /><template v-else>{{ i + 1 }}</template></span>
         <span class="song-title">{{ s.title }}</span>
-          <span class="song-artist-group" :data-album="s.album">
-            <template v-for="(artist, idx) in parseArtists(s.artist)" :key="idx">
-              <span v-if="idx > 0" class="artist-sep">,</span>
-              <span class="song-artist clickable" :class="{ 'has-id': s.artistId }" @click.stop="s.artistId ? openArtistById(s.artistId, artist) : searchAndOpenArtist(artist)">{{ artist }}</span>
-            </template>
-          </span>
+        <SongArtistLinks class="song-artist-group" :data-album="s.album" :track="s" :search="searchAndOpenArtist" @open="openArtistById" />
          <span class="song-time">{{ formatDuration(s.duration) }}</span>
          <StarButton
            class="row-like-btn"
@@ -2018,12 +2005,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
           <span class="song-no"><Icon v-if="player.current?.id === s.id && player.playing" name="play" /><template v-else>{{ (loadMode === 'automatic' ? i : (listPage - 1) * pageSize + i) + 1 }}</template></span>
           <span class="song-title">{{ s.title }}</span>
           <span class="song-album" :class="{ clickable: s.albumId }" @click.stop="s.albumId && openAlbumById(s.albumId, s.album)">{{ s.album }}</span>
-          <span class="song-artist-group" :data-album="s.album">
-            <template v-for="(artist, idx) in parseArtists(s.artist)" :key="idx">
-              <span v-if="idx > 0" class="artist-sep">,</span>
-              <span class="song-artist clickable" :class="{ 'has-id': s.artistId }" @click.stop="s.artistId ? openArtistById(s.artistId, artist) : searchAndOpenArtist(artist)">{{ artist }}</span>
-            </template>
-          </span>
+          <SongArtistLinks class="song-artist-group" :data-album="s.album" :track="s" :search="searchAndOpenArtist" @open="openArtistById" />
           <span class="song-time">{{ formatDuration(s.duration) }}</span>
           <StarButton
             class="row-like-btn"
@@ -2198,12 +2180,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
           <span class="song-no"><Icon v-if="player.current?.id === s.id && player.playing" name="play" /><template v-else>{{ (loadMode === 'automatic' ? i : (listPage - 1) * pageSize + i) + 1 }}</template></span>
           <span class="song-title">{{ s.title }}</span>
           <span class="song-album" :class="{ clickable: s.albumId }" @click.stop="s.albumId && openAlbumById(s.albumId, s.album)">{{ s.album }}</span>
-            <span class="song-artist-group" :data-album="s.album">
-              <template v-for="(artist, idx) in parseArtists(s.artist)" :key="idx">
-                <span v-if="idx > 0" class="artist-sep">,</span>
-                <span class="song-artist clickable" :class="{ 'has-id': s.artistId }" @click.stop="s.artistId ? openArtistById(s.artistId, artist) : searchAndOpenArtist(artist)">{{ artist }}</span>
-              </template>
-            </span>
+          <SongArtistLinks class="song-artist-group" :data-album="s.album" :track="s" :search="searchAndOpenArtist" @open="openArtistById" />
            <span class="song-time">{{ formatDuration(s.duration) }}</span>
            <StarButton
              class="row-like-btn"
@@ -2391,12 +2368,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
               <span class="song-no"><Icon v-if="player.current?.id === s.id && player.playing" name="play" /><template v-else>{{ (loadMode === 'automatic' ? i : (displaySearchPages.songs - 1) * pageSize + i) + 1 }}</template></span>
               <span class="song-title">{{ s.title }}</span>
               <span class="song-album" :class="{ clickable: s.albumId }" @click.stop="s.albumId && openAlbumById(s.albumId, s.album)">{{ s.album }}</span>
-               <span class="song-artist-group" :data-album="s.album">
-                <template v-for="(artist, idx) in parseArtists(s.artist)" :key="idx">
-                  <span v-if="idx > 0" class="artist-sep">,</span>
-                  <span class="song-artist clickable" :class="{ 'has-id': s.artistId }" @click.stop="s.artistId ? openArtistById(s.artistId, artist) : searchAndOpenArtist(artist)">{{ artist }}</span>
-                </template>
-              </span>
+              <SongArtistLinks class="song-artist-group" :data-album="s.album" :track="s" :search="searchAndOpenArtist" @open="openArtistById" />
               <span class="song-time">{{ formatDuration(s.duration) }}</span>
               <StarButton
                 class="row-like-btn"
@@ -2700,11 +2672,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
 .song-album { font-size: var(--fs-sm); color: var(--color-text-secondary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song-album.clickable { color: var(--color-accent-primary); cursor: pointer; }
 .song-album.clickable:hover { text-decoration: underline; }
-.song-artist-group { display: flex; flex-wrap: wrap; gap: 0.2rem; min-width: 0; }
-.artist-sep { margin: 0 -0.2rem; }
-.song-artist { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-secondary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.song-artist.clickable { color: var(--color-accent-primary); cursor: pointer; }
-.song-artist.clickable:hover { text-decoration: underline; }
+.song-artist-group { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-secondary); }
 .song-time { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-muted); }
 
 /* Songs-tab discoverability hint. Sits above the song table on admins
@@ -2890,8 +2858,8 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
   .song-table .song-artist-group {
     grid-area: artist;
     max-width: 100%;
+    font-size: var(--fs-xs);
   }
-  .song-table .song-artist { font-size: var(--fs-xs); }
   .song-table .song-artist-group::after {
     content: " - " attr(data-album);
     color: var(--color-text-muted);

@@ -52,20 +52,26 @@ function buildElement(key: string, value: unknown): string {
 
   if (typeof value === "object" && !(value instanceof Date)) {
     const obj = value as Record<string, unknown>;
-    const attrs = obj._attributes as Record<string, string | number | boolean | undefined> | undefined;
+    const attrs = obj._attributes as Record<string, unknown> | undefined;
     let el = `<${key}`;
+    let nested = "";
     if (attrs) {
       for (const [ak, av] of Object.entries(attrs)) {
-        if (av !== undefined && av !== null) el += ` ${ak}="${esc(String(av))}"`;
+        if (Array.isArray(av)) {
+          for (const item of av) nested += buildElement(ak, { _attributes: item });
+        } else if (av !== undefined && av !== null) {
+          el += ` ${ak}="${esc(String(av))}"`;
+        }
       }
     }
 
     const childKeys = Object.keys(obj).filter((k) => k !== "_attributes" && k !== "_text");
-    if (childKeys.length === 0 && obj._text === undefined && attrs) {
+    if (childKeys.length === 0 && !nested && obj._text === undefined && attrs) {
       el += "/>";
     } else {
       el += ">";
       if (obj._text !== undefined && obj._text !== null) el += esc(String(obj._text));
+      el += nested;
       for (const ck of childKeys) {
         el += buildElement(ck, obj[ck]);
       }

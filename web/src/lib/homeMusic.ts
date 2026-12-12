@@ -1,4 +1,5 @@
 import type { Track } from "../stores/player";
+import type { XmlSong } from "./xmlAttrs";
 
 export interface HomeAlbum {
   id: string;
@@ -30,13 +31,14 @@ export function albumsFromXml(rows: Record<string, string>[]): HomeAlbum[] {
     .filter((album) => album.id && album.name);
 }
 
-export function tracksFromXml(rows: Record<string, string>[], album: HomeAlbum): Track[] {
+export function tracksFromXml(rows: XmlSong[], album: HomeAlbum): Track[] {
   return rows
     .map((row) => ({
       id: row.id || "",
       title: row.title || "",
       artist: row.artist || album.artist,
-      artistId: row.artistId || album.artistId,
+      artistId: row.artistId || (!row.artist ? album.artistId : undefined),
+      artists: row.artists,
       album: row.album || album.name,
       albumId: row.albumId || album.id,
       coverArt: row.coverArt || album.coverArt,

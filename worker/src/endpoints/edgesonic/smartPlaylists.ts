@@ -22,7 +22,7 @@ smartPlaylistRoutes.post("/smart-playlists/preview", permissionMiddleware("brows
   const annotations = await createQueries(c.env.DB).getAnnotationsMap(c.get("user").username, "song", songs.map((song) => song.id));
   return c.json({ songs: songs.map((song) => {
     const item = mapSong(song, song.album_id, annotations.get(`song:${song.id}`));
-    return { id: item.id, title: item.title, artist: item.artist, album: item.album, coverArt: item.coverArt, duration: item.duration, starred: !!item.starred };
+    return { id: item.id, title: item.title, artist: item.artist, artistId: item.artistId, artists: item.artists, album: item.album, coverArt: item.coverArt, duration: item.duration, starred: !!item.starred };
   }) });
 });
 

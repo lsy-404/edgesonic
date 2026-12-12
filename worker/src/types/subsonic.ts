@@ -47,6 +47,7 @@ export interface SubsonicChild {
   id: string; parent: string; isDir: boolean;
   title: string; album?: string; artist?: string; albumArtist?: string;
   albumId?: string; artistId?: string;
+  artists?: Array<{ id: string; name: string }>;
   track?: number; discNumber?: number; year?: number; genre?: string;
   coverArt?: string; size?: number; contentType?: string;
   suffix?: string; duration?: number; bitRate?: number;
@@ -105,7 +106,7 @@ export function mapAlbum(a: Album, artistName?: string, annotation?: AnnotationL
 // bitRate/size/path, so emit them whenever the row has them.
 export function mapSong(
   s: Pick<SongMaster, "id" | "album_id" | "artist_id" | "title" | "track" | "disc" | "duration" | "genre" | "created_at"> & {
-    artist_name?: string | null; album_name?: string | null; album_artist_name?: string | null; album_year?: number | null;
+    artist_credits?: string | null; artist_name?: string | null; album_name?: string | null; album_artist_name?: string | null; album_year?: number | null;
     inst_suffix?: string | null; inst_content_type?: string | null;
     inst_bit_rate?: number | null; inst_size?: number | null;
     inst_duration?: number | null; inst_storage_uri?: string | null; inst_logical_path?: string | null;
@@ -126,6 +127,7 @@ export function mapSong(
       album: s.album_name ?? undefined,
       albumArtist: s.album_artist_name ?? undefined,
     });
+  const artists: SubsonicChild["artists"] = s.artist_credits ? JSON.parse(s.artist_credits) : undefined;
   const obj: SubsonicChild = {
     id: s.id, parent: parentId, isDir: false,
     title: display.title || s.title,
@@ -134,6 +136,7 @@ export function mapSong(
     albumArtist: display.albumArtist ?? undefined,
     albumId: s.album_id,
     artistId: s.artist_id || undefined,
+    ...(artists?.length ? { artists } : {}),
     track: s.track ?? undefined,
     discNumber: s.disc ?? undefined,
     ...(s.album_year != null ? { year: s.album_year } : {}),

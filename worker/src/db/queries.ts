@@ -19,6 +19,7 @@ import { TRASHED_SONGS, VISIBLE_ALBUMS, VISIBLE_ARTISTS, VISIBLE_SONGS } from ".
 
 export interface SongNames {
   artist_name: string | null;
+  artist_credits: string | null;
   album_name: string | null;
   album_artist_name: string | null;
   album_year: number | null;
@@ -45,12 +46,16 @@ export type SongSearchRow = Pick<
 > & SongNames & SongPhysical;
 
 
-const SONG_ROW_COLS = `sm.*,
-       COALESCE((SELECT group_concat(name, ', ') FROM (
+const SONG_METADATA_COLS = `COALESCE((SELECT group_concat(name, ', ') FROM (
          SELECT sar.name FROM song_artists sa
          JOIN artists sar ON sar.id = sa.artist_id
          WHERE sa.song_id = sm.id ORDER BY sa.position
        )), ar.name) AS artist_name,
+       (SELECT json_group_array(json_object('id', id, 'name', name)) FROM (
+         SELECT sar.id, sar.name FROM song_artists sa
+         JOIN artists sar ON sar.id = sa.artist_id
+         WHERE sa.song_id = sm.id ORDER BY sa.position
+       )) AS artist_credits,
        al.name AS album_name,
        al.year AS album_year,
        aar.name AS album_artist_name,
@@ -60,21 +65,12 @@ const SONG_ROW_COLS = `sm.*,
        (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
         WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS inst_logical_path`;
 
+const SONG_ROW_COLS = `sm.*,
+       ${SONG_METADATA_COLS}`;
+
 export const SONG_SEARCH_ROW_COLS = `sm.id, sm.album_id, sm.artist_id, sm.title, sm.track, sm.disc,
        sm.duration, sm.genre, sm.created_at,
-       COALESCE((SELECT group_concat(name, ', ') FROM (
-         SELECT sar.name FROM song_artists sa
-         JOIN artists sar ON sar.id = sa.artist_id
-         WHERE sa.song_id = sm.id ORDER BY sa.position
-       )), ar.name) AS artist_name,
-       al.name AS album_name,
-       al.year AS album_year,
-       aar.name AS album_artist_name,
-       si.suffix AS inst_suffix, si.content_type AS inst_content_type,
-       si.bit_rate AS inst_bit_rate, si.size AS inst_size,
-       si.duration AS inst_duration, si.storage_uri AS inst_storage_uri,
-       (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
-        WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS inst_logical_path`;
+       ${SONG_METADATA_COLS}`;
 
 export const SONG_ROW_JOINS = `LEFT JOIN artists ar ON ar.id = sm.artist_id
        LEFT JOIN artists aar ON aar.id = sm.album_artist_id

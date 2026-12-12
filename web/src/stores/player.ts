@@ -16,6 +16,7 @@
 import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
 import { currentOfflineOwner, offlineOwner, useAuth, parseXmlAttrs } from "../api";
+import type { SongArtist } from "../lib/xmlAttrs";
 import { preloadTrack } from "../lib/trackPrefetch";
 import { offlineCatalogSnapshot, offlinePlaybackBlob, refreshOfflineCatalog, type OfflinePlaybackReference } from "../lib/offlineLibrary";
 import { getCachedTrack, putCachedTrack, deleteCachedTrack } from "../lib/audioCache";
@@ -49,6 +50,7 @@ export interface Track {
   starredAt?: string;
   createdAt?: string;
   artistId?: string;
+  artists?: SongArtist[];
   albumId?: string;
 }
 
@@ -259,7 +261,8 @@ export const usePlayerStore = defineStore("player", () => {
         if (starMutationId === id) return;
         const song = parseXmlAttrs(xml, "song")[0];
         if (song) {
-          current.value.artistId ||= song.artistId || undefined;
+          current.value.artistId = song.artistId || undefined;
+          current.value.artists = song.artists;
           current.value.albumId ||= song.albumId || undefined;
           applyStarred(id, !!song.starred);
           return;
@@ -1511,6 +1514,7 @@ export const usePlayerStore = defineStore("player", () => {
       ...(t.libraryId ? { libraryId: t.libraryId } : {}),
       ...(t.starred ? { starred: true, ...(t.starredAt ? { starredAt: t.starredAt } : {}) } : {}),
       ...(t.artistId ? { artistId: t.artistId } : {}),
+      ...(t.artists?.length ? { artists: t.artists } : {}),
       ...(t.albumId ? { albumId: t.albumId } : {}),
     }));
     playbackStorage.setItem("edgesonic:queue", JSON.stringify(slim));

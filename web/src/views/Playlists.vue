@@ -9,6 +9,8 @@ import SmartPlaylistDialog from "../components/SmartPlaylistDialog.vue";
 import { useAuth, parseXmlAttrs, formatDuration } from "../api";
 import { usePlayerStore, type Track } from "../stores/player";
 import { useDetailStore } from "../stores/detail";
+import type { XmlSong } from "../lib/xmlAttrs";
+import SongArtistLinks from "../components/SongArtistLinks.vue";
 import Icon from "../components/Icon.vue";
 import OfflineCollectionAction from "../components/OfflineCollectionAction.vue";
 import ShareDialog from "../components/ShareDialog.vue";
@@ -150,12 +152,15 @@ function parsePlaylist(attrs: Record<string, string>): Playlist {
   };
 }
 
-function parseEntry(attrs: Record<string, string>, idx: number): PlaylistEntry {
+function parseEntry(attrs: XmlSong, idx: number): PlaylistEntry {
   return {
     id: attrs.id || "",
-    title: decodeAttr(attrs.title || ""),
-    artist: decodeAttr(attrs.artist || ""),
-    album: decodeAttr(attrs.album || ""),
+    title: attrs.title || "",
+    artist: attrs.artist || "",
+    artistId: attrs.artistId || undefined,
+    artists: attrs.artists,
+    album: attrs.album || "",
+    albumId: attrs.albumId || undefined,
     coverArt: attrs.coverArt || undefined,
     duration: parseInt(attrs.duration || "0", 10) || 0,
     starred: !!attrs.starred,
@@ -553,7 +558,7 @@ onBeforeUnmount(() => {
         <div class="entry-row" v-for="(e, i) in entries" :key="`${e.id}-${i}`">
           <span class="entry-num" @click="playFromEntry(i)"><Icon v-if="player.current?.id === e.id && player.playing" name="play" /><template v-else>{{ i + 1 }}</template></span>
           <span class="entry-title-cell" @click="playFromEntry(i)">{{ e.title }}</span>
-          <span class="entry-artist" @click="playFromEntry(i)">{{ e.artist }}</span>
+          <SongArtistLinks class="entry-artist" :track="e" @open="detail.openArtist($event.id)" />
           <span class="entry-time" @click="playFromEntry(i)">{{ formatDuration(e.duration) }}</span>
           <div v-if="canEdit && !isSmart(currentPlaylist.id)" class="entry-actions">
             <button
@@ -810,9 +815,21 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .entry-title-cell { font-size: var(--fs-md); color: var(--color-text-primary); cursor: pointer; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.entry-artist { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-secondary); cursor: pointer; }
+.entry-artist { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-secondary); }
 .entry-time { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--color-text-muted); cursor: pointer; }
 .entry-actions { display: flex; gap: 0.25rem; }
+@media (max-width: 600px) {
+  .entry-row {
+    grid-template-columns: 2ch minmax(0, 1fr) auto auto;
+    grid-template-areas: "number title time actions" "number artist artist actions";
+    gap: 0 0.5rem;
+  }
+  .entry-num { grid-area: number; }
+  .entry-title-cell { grid-area: title; }
+  .entry-artist { grid-area: artist; }
+  .entry-time { grid-area: time; }
+  .entry-actions { grid-area: actions; }
+}
 .row-btn {
   background: none;
   border: 1px solid var(--color-border-subtle);

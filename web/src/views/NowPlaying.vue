@@ -8,6 +8,7 @@ import { usePlayerStore } from "../stores/player";
 import { useAuth } from "../api";
 import { useDetailStore } from "../stores/detail";
 import SongFileLocation from "../components/SongFileLocation.vue";
+import SongArtistLinks from "../components/SongArtistLinks.vue";
 import { getTrackLyrics } from "../lib/trackPrefetch";
 import { fillProgress, resolveCueEnds } from "../lib/lyricProgress";
 
@@ -385,7 +386,6 @@ function onLyricClick(line: LyricLine) {
   if (!player.playing) player.toggle();
 }
 
-const artistId = computed(() => props.media ? undefined : player.current?.artistId);
 const albumId = computed(() => props.media ? undefined : player.current?.albumId);
 const canLocateFile = computed(() => !props.media && !!player.current &&
   (player.current.fileLocation || !player.current.streamUrl || player.current.libraryId) && hasPerm("manage_files"));
@@ -419,7 +419,10 @@ watch(coverSrc, (src) => {
       </div>
       <div class="np-track-info">
         <h1 class="np-title">{{ track?.title || "—" }}</h1>
-        <p class="np-artist"><button v-if="artistId && track?.artist" class="np-link" @click="detail.openArtist(artistId)">{{ track.artist }}</button><template v-else>{{ track?.artist || "" }}</template></p>
+        <p class="np-artist">
+          <SongArtistLinks v-if="!props.media && player.current" :track="player.current" @open="detail.openArtist($event.id)" />
+          <template v-else>{{ track?.artist || "" }}</template>
+        </p>
         <p class="np-album" v-if="track?.album"><button v-if="albumId" class="np-link" @click="detail.openAlbum(albumId)">{{ track.album }}</button><template v-else>{{ track.album }}</template></p>
         <button v-if="canLocateFile" class="btn-secondary np-file" @click="player.current && fileLocation?.request(player.current, 'view')">{{ t("library.viewInFiles") }}</button>
       </div>

@@ -135,6 +135,7 @@ const ARRAY_PAIRS = new Set([
   "artistInfo/similarArtist", "artistInfo2/similarArtist",
   "searchResult/match",
   "directory/child",
+  "song/artists", "entry/artists", "child/artists", "match/artists",
   "genres/genre",
   "musicFolders/musicFolder",
   "users/user",

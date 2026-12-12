@@ -1451,7 +1451,7 @@ async function revealRequestedFile() {
   setTimeout(() => row.classList.remove("file-row-located"), 1800);
 }
 
-async function lookupSongByFile(f: FileEntry): Promise<Record<string, string> | null> {
+async function lookupSongByFile(f: FileEntry) {
   const details = await resolveFileTrack(f);
   if (!details?.libraryId) return null;
   const xml = await authFetch("getSong", { id: details.libraryId });
