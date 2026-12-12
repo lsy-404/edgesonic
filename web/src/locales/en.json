@@ -661,13 +661,15 @@
     "uploadConflict": {
       "title": "Files already exist",
       "message": "The destination already contains {n} files with the same name. Choose how to handle this batch.",
-      "hint": "Replace overwrites the existing file; keep both adds a number. Converted audio conflicts will use the same choice.",
+      "hint": "Replace overwrites existing files. Keep both uses one number for paired audio and lyrics; skipping a conflict skips the whole pair.",
       "skip": "Skip existing",
       "overwrite": "Replace existing",
       "rename": "Keep both",
       "skipped": "Skipped",
       "cancelledBeforeStart": "Upload cancelled. The files remain in the queue.",
-      "checkFailed": "Could not check for existing files"
+      "checkFailed": "Could not check for existing files",
+      "pairedRetained": "Incomplete files remain in the queue. Review them before retrying.",
+      "duplicatePair": "Paired files have the same destination name. Review them before retrying."
     },
     "source": "Source",
     "root": "ROOT",

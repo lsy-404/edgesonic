@@ -29,6 +29,7 @@ export interface UploadItem<T extends UploadFileLike = UploadFileLike> {
   stem: string;
   relativeDir: string;
   uploadName?: string;
+  pairedStem?: string;
   selected: boolean;
 }
 
@@ -88,6 +89,7 @@ export function classifyUploadItems<T extends UploadFileLike>(files: T[]): Uploa
         const name = stem + "." + suffix;
         if (name !== item.file.name) item.uploadName = name;
         item.stem = stem;
+        item.pairedStem = stem;
       }
     }
   }
