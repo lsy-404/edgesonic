@@ -139,14 +139,13 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <Teleport to="body">
-    <div v-if="popupOpen" ref="popup" class="player-volume__popup" :style="popupStyle" role="dialog" :aria-label="t('player.volume')" @keydown.escape.stop.prevent="closePopup">
+  <Teleport v-if="popupOpen" to=".edgesonic-fluent-theme">
+    <div ref="popup" class="player-volume__popup" :style="popupStyle" role="dialog" :aria-label="t('player.volume')" @keydown.escape.stop.prevent="closePopup">
       <div class="player-volume__popup-header">
         <span>{{ t('player.volume') }}</span>
       </div>
       <div ref="range" class="player-volume__popup-slider" @focusin="adjusting = true" @focusout="onRangeFocusOut">
-      <FluentSlider
-          style="width: 100%"
+        <FluentSlider
           :model-value="player.volume"
           :min="0"
           :max="1"
@@ -173,12 +172,9 @@ onBeforeUnmount(() => {
 .player-volume__desktop-slider {
   position: relative; display: flex; align-items: center; height: 28px;
   padding-right: 4.5ch; box-sizing: content-box;
-  opacity: 0; transition: opacity var(--fluent-fast);
 }
-.player-volume:hover .player-volume__desktop-slider,
-.player-volume:has(:focus-visible, :active) .player-volume__desktop-slider {
-  opacity: 1;
-}
+.player-volume__desktop-slider :deep(input[type="range"]:focus),
+.player-volume__popup-slider :deep(input[type="range"]:focus) { outline: none; box-shadow: none; }
 .player-volume__percent {
   position: absolute; right: 0; bottom: 50%; transform: translateY(50%);
   width: 4ch; text-align: right;
@@ -187,24 +183,14 @@ onBeforeUnmount(() => {
 .player-volume__popup {
   position: fixed; z-index: 320;
   width: min(352px, calc(100vw - 32px)); padding: 0.9rem 1rem 1rem;
-  background: var(--color-bg-elevated); border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-elevated);
   border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
-  --fluent-text: var(--color-text-primary);
-  --fluent-muted: var(--color-text-muted);
-  --fluent-accent: var(--color-accent-primary);
-  --fluent-accent-hover: color-mix(in srgb, var(--color-accent-primary) 88%, white);
-  --fluent-accent-pressed: color-mix(in srgb, var(--color-accent-primary) 82%, black);
-  --fluent-accent-text: var(--color-text-inverse);
-  --fluent-control: var(--color-bg-elevated);
-  --fluent-control-hover: var(--color-bg-tertiary);
-  --fluent-control-pressed: var(--color-bg-primary);
-  --fluent-border: var(--color-border-subtle);
-  --fluent-fast: 160ms;
 }
 .player-volume__popup-header { display: flex; justify-content: space-between; margin-bottom: 0.6rem; color: var(--color-text-primary); font-size: var(--fs-sm); }
 .player-volume__popup-slider {
   position: relative; display: flex; align-items: center; min-height: 48px;
   padding-right: 4.5ch; box-sizing: border-box;
 }
+.player-volume__popup-slider :deep(.fluent-slider) { flex: 1; min-width: 0; }
 @media (max-width: 960px) { .player-volume__desktop-slider { display: none; } }
 </style>
