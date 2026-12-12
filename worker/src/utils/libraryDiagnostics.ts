@@ -12,6 +12,7 @@
 
 import { instrumentalBaseTitle, isInstrumentalTitle } from "../../../shared/instrumental";
 import { isKnownMetadataIdentity } from "../../../shared/metadataRetrievalMatch";
+import { TRASHED_SONGS } from "../db/visibility";
 import { isGenericAlbumName } from "./albumIdentity";
 import { parseFingerprint } from "./audioFingerprint";
 import { chooseSurvivorMaster, type MergeableMaster } from "./catalogMerge";
@@ -104,6 +105,7 @@ export function mostCommon<T>(values: T[]): T | undefined {
 // ---------------------------------------------------------------------------
 
 export interface SongRow extends MergeableMaster {
+  in_trash?: number;
   album_name: string | null;
   artist_name: string | null;
   album_artist_name: string | null;
@@ -180,7 +182,8 @@ const SONG_SELECT =
           CASE WHEN COALESCE(sm.participants, '') = '' THEN NULL ELSE '1' END AS participants,
           CASE WHEN COALESCE(sm.lyrics, '') = '' THEN NULL ELSE '1' END AS lyrics,
           CASE WHEN COALESCE(sm.lyrics_rich, '') = '' THEN NULL ELSE '1' END AS lyrics_rich,
-          al.name AS album_name, ar.name AS artist_name, aa.name AS album_artist_name
+          al.name AS album_name, ar.name AS artist_name, aa.name AS album_artist_name,
+          sm.id IN (${TRASHED_SONGS}) AS in_trash
    FROM song_masters sm
    LEFT JOIN albums al ON al.id = sm.album_id
    LEFT JOIN artists ar ON ar.id = sm.artist_id
@@ -195,22 +198,15 @@ const INSTANCE_SELECT =
    LEFT JOIN storage_objects so ON so.id = si.storage_object_id`;
 
 const ENTRY_SELECT =
-  "SELECT instance_id, source_id, parent_id, path FROM storage_entries WHERE kind = 'file' AND instance_id IS NOT NULL";
+  "SELECT instance_id, source_id, parent_id, path FROM storage_entries WHERE kind = 'file' AND instance_id IS NOT NULL AND source_id <> 'r2-trash'";
 
 const ALBUM_SELECT = "SELECT id, name, year, cover_r2_key, song_count, duration, size, compilation, created_at FROM albums";
 
-// Runs `sql` once per chunk of ids, appending `AND <column> IN (...)` (or
-// WHERE when the statement has none); stays under D1's bound-parameter cap.
 async function selectIn<T>(db: D1Database, sql: string, column: string, ids: string[]): Promise<T[]> {
-  const rows: T[] = [];
-  const unique = [...new Set(ids)];
-  const joiner = /\bWHERE\b/i.test(sql) ? "AND" : "WHERE";
-  for (let i = 0; i < unique.length; i += 80) {
-    const chunk = unique.slice(i, i + 80);
-    rows.push(...(await db.prepare(`${sql} ${joiner} ${column} IN (${chunk.map(() => "?").join(", ")})`)
-      .bind(...chunk).all<T>()).results);
-  }
-  return rows;
+  if (!ids.length) return [];
+  const joiner = sql === ENTRY_SELECT ? "AND" : "WHERE";
+  return (await db.prepare(`${sql} ${joiner} ${column} IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify([...new Set(ids)])).all<T>()).results;
 }
 
 export interface SnapshotScope {
@@ -230,10 +226,11 @@ export async function loadCatalogSnapshot(db: D1Database, scope?: SnapshotScope)
   let albums: AlbumRow[];
   let objectArtists: Array<{ id: string; name: string }> = [];
   if (scope) {
-    songs = [
+    const selected = [
       ...await selectIn<SongRow>(db, SONG_SELECT, "sm.id", scope.songIds ?? []),
       ...await selectIn<SongRow>(db, SONG_SELECT, "sm.album_id", scope.albumIds ?? []),
-    ].filter((song, index, all) => all.findIndex((other) => other.id === song.id) === index);
+    ];
+    songs = [...new Map(selected.map(song => [song.id, song])).values()];
     instances = await selectIn<InstanceRow>(db, INSTANCE_SELECT, "si.master_id", songs.map((song) => song.id));
     entries = await selectIn<EntryRow>(db, ENTRY_SELECT, "instance_id", instances.map((instance) => instance.id));
     albums = await selectIn<AlbumRow>(db, ALBUM_SELECT, "id", [
@@ -478,7 +475,7 @@ function sharesBytes(instances: InstanceRow[]): boolean {
 
 export function findDuplicateSongs(snapshot: CatalogSnapshot): DuplicateSongGroup[] {
   const candidates = snapshot.songs.filter((song) =>
-    song.album_id !== PLACEHOLDER_ALBUM && songTitleKey(song.title) && !isObjectTitle(song.title ?? undefined)
+    !song.in_trash && song.album_id !== PLACEHOLDER_ALBUM && songTitleKey(song.title) && !isObjectTitle(song.title ?? undefined)
     && !isVideoOnlySong(snapshot, song.id));
   const groups: DuplicateSongGroup[] = [];
   for (const [key, songs] of groupBy(candidates, (song) => `${songTitleKey(song.title)}\0${artistKey(song.artist_name)}`)) {
@@ -612,7 +609,8 @@ export function findDuplicateAlbums(snapshot: CatalogSnapshot): DuplicateAlbumGr
   const songsByAlbum = groupBy(snapshot.songs, (song) => song.album_id ?? "");
   const candidates = snapshot.albums.filter((album) =>
     album.id !== PLACEHOLDER_ALBUM && !isGenericAlbumName(album.name) && !isObjectTitle(album.name)
-    && (songsByAlbum.get(album.id)?.length ?? 0) > 0);
+    && (songsByAlbum.get(album.id)?.length ?? 0) > 0
+    && !songsByAlbum.get(album.id)?.some(song => song.in_trash));
   const keyOf = (album: AlbumRow) => {
     const songs = songsByAlbum.get(album.id) ?? [];
     return `${albumTitleKey(album.name)}\0${artistKey(mostCommon(songs.map(songAlbumArtist)))}`;
@@ -949,7 +947,7 @@ export function planFolderAlbum(songs: Array<SongRow & { fileName: string }>, sn
 export function findFolderAlbumIssues(snapshot: CatalogSnapshot): FolderAlbumIssue[] {
   const located: Array<SongRow & { fileName: string; folderKey: string; folderPath: string }> = [];
   for (const song of snapshot.songs) {
-    if (song.album_id === PLACEHOLDER_ALBUM) continue;
+    if (song.in_trash || song.album_id === PLACEHOLDER_ALBUM) continue;
     const folder = homeFolder(snapshot, song);
     if (folder && !folder.root) located.push({ ...song, fileName: folder.fileName, folderKey: folder.key, folderPath: folder.path });
   }
@@ -1017,6 +1015,7 @@ function reparseCandidates(snapshot: CatalogSnapshot, songId: string): string[] 
 }
 
 export function planSongIssues(snapshot: CatalogSnapshot, song: SongRow): DataIssue[] {
+  if (song.in_trash) return [];
   const issues: DataIssue[] = [];
   const label = `${song.title ?? ""} — ${song.artist_name ?? "?"}`;
   const instances = snapshot.instancesByMaster.get(song.id) ?? [];

@@ -366,18 +366,18 @@ async function main() {
     sqlite.exec("DROP TRIGGER reject_s2");
 
     sqlite.exec(`
-      CREATE TRIGGER reject_s1 BEFORE INSERT ON playlist_songs
-      WHEN NEW.song_master_id = 's1'
-      BEGIN SELECT RAISE(ABORT, 'test insert failure'); END;
+      CREATE TRIGGER reject_stats BEFORE UPDATE OF song_count, duration ON playlists
+      WHEN NEW.id = 'pl-stats'
+      BEGIN SELECT RAISE(ABORT, 'test update failure'); END;
     `);
     let removeFailed = false;
     try { await queries.removeSongsFromPlaylist("pl-stats", [1]); } catch { removeFailed = true; }
     playlist = await queries.getPlaylistById("pl-stats");
     entries = await queries.getPlaylistSongs("pl-stats");
-    assert(removeFailed, "failed remove batch reports its insert error");
-    assert(entries.map((song) => song.id).join(",") === "s1,s4", "failed remove batch rolls back deleted and reinserted entries");
+    assert(removeFailed, "failed remove batch reports its update error");
+    assert(entries.map((song) => song.id).join(",") === "s1,s4", "failed remove batch rolls back deleted entries");
     assert(playlist?.song_count === 2 && playlist.duration === 500, "failed remove batch preserves playlist counts");
-    sqlite.exec("DROP TRIGGER reject_s1");
+    sqlite.exec("DROP TRIGGER reject_stats");
   }
 
   console.log(failures ? `\n${failures} FAILURE(S)` : "\nALL PASS");

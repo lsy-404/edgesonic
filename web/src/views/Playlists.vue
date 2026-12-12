@@ -3,14 +3,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
+import { SMART_PLAYLIST_PRESETS, isSmartPlaylistId, type SmartPlaylistRules } from "../../../shared/smartPlaylists";
+import SmartPlaylistDialog from "../components/SmartPlaylistDialog.vue";
 import { useAuth, parseXmlAttrs, formatDuration } from "../api";
 import { usePlayerStore, type Track } from "../stores/player";
 import { useDetailStore } from "../stores/detail";
 import Icon from "../components/Icon.vue";
+import OfflineCollectionAction from "../components/OfflineCollectionAction.vue";
 import ShareDialog from "../components/ShareDialog.vue";
 
-const { t } = useI18n();
-const { authFetch, coverArtUrl, username, hasPerm } = useAuth();
+const { t, locale } = useI18n();
+const route = useRoute();
+const router = useRouter();
+const { authFetch, authPost, coverArtUrl, username, hasPerm, edgesonicFetch, edgesonicPost } = useAuth();
 const player = usePlayerStore();
 const detail = useDetailStore();
 
@@ -28,6 +34,26 @@ interface Playlist {
 }
 interface PlaylistEntry extends Track {
   position: number; // 1-based for display; index in array is what we send back
+}
+
+type SmartPreset = keyof typeof SMART_PLAYLIST_PRESETS;
+interface SmartPlaylist { id: string; name: string; rules: SmartPlaylistRules }
+const smartPlaylists = ref<SmartPlaylist[]>([]);
+const smartDialog = ref(false);
+const smartEdit = ref<SmartPlaylist>();
+const smartPreset = ref<SmartPreset>();
+const smartLabel = (cn: string, en: string) => locale.value === "zh-CN" ? cn : en;
+const isSmart = isSmartPlaylistId;
+function createSmart(preset?: SmartPreset) { smartEdit.value = undefined; smartPreset.value = preset; smartDialog.value = true; }
+function editSmart() {
+  smartEdit.value = smartPlaylists.value.find((item) => item.id === currentPlaylist.value?.id);
+  if (smartEdit.value) { smartPreset.value = undefined; smartDialog.value = true; }
+}
+async function smartSaved(id: string) {
+  smartDialog.value = false;
+  await loadPlaylists();
+  const refreshed = playlists.value.find((item) => item.id === id);
+  if (currentPlaylist.value && refreshed) await openPlaylist(refreshed);
 }
 
 const playlists = ref<Playlist[]>([]);
@@ -143,6 +169,8 @@ async function loadPlaylists() {
   try {
     const xml = await authFetch("getPlaylists");
     playlists.value = parseXmlAttrs(xml, "playlist").map(parsePlaylist);
+    const result = JSON.parse(await edgesonicFetch("smart-playlists")) as { playlists: SmartPlaylist[] };
+    smartPlaylists.value = result.playlists;
   } catch {
     playlists.value = [];
   } finally {
@@ -265,8 +293,14 @@ async function submitEdit() {
 async function deletePlaylist(p: Playlist) {
   if (!confirm(t("playlists.confirmDelete", { name: p.name }))) return;
   try {
-    const xml = await authFetch("deletePlaylist", { id: p.id });
-    if (failed(xml)) throw new Error(extractError(xml) || "delete failed");
+    if (isSmart(p.id)) {
+      const result = JSON.parse(await edgesonicPost("smart-playlists/delete", { id: p.id })) as { ok?: boolean; error?: string };
+      if (!result.ok) throw new Error(result.error || "delete failed");
+      smartPlaylists.value = smartPlaylists.value.filter((item) => item.id !== p.id);
+    } else {
+      const xml = await authFetch("deletePlaylist", { id: p.id });
+      if (failed(xml)) throw new Error(extractError(xml) || "delete failed");
+    }
     showToast(t("playlists.deleted"));
     // If we deleted the currently-open playlist, pop back to the list.
     if (currentPlaylist.value?.id === p.id) backToList();
@@ -328,49 +362,40 @@ async function addSong(songId: string) {
   }
 }
 
+const reorderBusy = ref(false);
 async function removeSong(idx: number) {
-  if (!currentPlaylist.value) return;
+  if (!currentPlaylist.value || reorderBusy.value) return;
+  const id = currentPlaylist.value.id;
+  const expectedIds = entries.value.map((entry) => entry.id);
+  reorderBusy.value = true;
   try {
-    const xml = await authFetch("updatePlaylist", {
-      playlistId: currentPlaylist.value.id,
-      songIndexToRemove: String(idx),
-    });
-    if (failed(xml)) throw new Error(extractError(xml) || "remove failed");
+    const xml = await authPost("removePlaylistSong", { id, index: idx, expectedIds });
+    if (failed(xml) || !xml) throw new Error(extractError(xml) || "remove failed");
     showToast(t("playlists.songRemoved"));
-    await openPlaylist(currentPlaylist.value);
+    if (currentPlaylist.value?.id === id) await openPlaylist(currentPlaylist.value);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`${t("playlists.songRemoveFailed")}: ${msg}`, "error");
-  }
+    if (currentPlaylist.value?.id === id) await openPlaylist(currentPlaylist.value);
+  } finally { reorderBusy.value = false; }
 }
 
 async function moveSong(idx: number, dir: -1 | 1) {
-  if (!currentPlaylist.value) return;
+  if (!currentPlaylist.value || reorderBusy.value) return;
   const target = idx + dir;
   if (target < 0 || target >= entries.value.length) return;
-  const ordered = [...entries.value];
-  [ordered[idx], ordered[target]] = [ordered[target], ordered[idx]];
-
-  // Optimistic local update for snappy UX; rolled back on failure.
-  const prev = entries.value;
-  entries.value = ordered.map((e, i) => ({ ...e, position: i + 1 }));
+  const id = currentPlaylist.value.id;
+  const expectedIds = entries.value.map((entry) => entry.id);
+  reorderBusy.value = true;
   try {
-    await sendCreatePlaylistOrdered(currentPlaylist.value.id, ordered.map((e) => e.id));
-    await openPlaylist(currentPlaylist.value);
+    const xml = await authPost("movePlaylistSong", { id, from: idx, to: target, expectedIds });
+    if (failed(xml) || !xml) throw new Error(extractError(xml) || "reorder failed");
+    if (currentPlaylist.value?.id === id) await openPlaylist(currentPlaylist.value);
   } catch (e) {
-    entries.value = prev;
     const msg = e instanceof Error ? e.message : String(e);
     showToast(`${t("playlists.reorderFailed")}: ${msg}`, "error");
-  }
-}
-
-const { signedParams } = useAuth();
-async function sendCreatePlaylistOrdered(playlistId: string, songIds: string[]) {
-  const qs = signedParams({ playlistId });
-  for (const id of songIds) qs.append("songId", id);
-  const resp = await fetch(`/rest/createPlaylist?${qs.toString()}`);
-  const xml = await resp.text();
-  if (failed(xml)) throw new Error(extractError(xml) || "reorder failed");
+    if (currentPlaylist.value?.id === id) await openPlaylist(currentPlaylist.value);
+  } finally { reorderBusy.value = false; }
 }
 
 function playFromEntry(i: number) {
@@ -382,10 +407,19 @@ function playAll() {
 }
 
 const canEdit = computed(() =>
-  currentPlaylist.value ? currentPlaylist.value.owner === username.value : false,
+  currentPlaylist.value ? currentPlaylist.value.owner === username.value && hasPerm("manage_playlists") : false,
 );
 
-onMounted(loadPlaylists);
+async function openRoutePreset(preset: unknown) {
+  if (typeof preset === "string" && Object.hasOwn(SMART_PLAYLIST_PRESETS, preset) && hasPerm("manage_playlists")) {
+    createSmart(preset as SmartPreset);
+    const query = { ...route.query };
+    delete query.newSmart;
+    void router.replace({ query });
+  }
+}
+watch(() => route.query.newSmart, openRoutePreset);
+onMounted(async () => { await loadPlaylists(); await openRoutePreset(route.query.newSmart); });
 function onKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented) return;
   if (detail.isOpen || (event.target as HTMLElement | null)?.closest(".modal, dialog, [role='dialog']")) return;
@@ -407,7 +441,10 @@ onBeforeUnmount(() => {
           <span>{{ t("playlists.title") }}</span>
         </h1>
       </div>
-      <button class="btn-primary" @click="openCreate"><Icon name="plus" />{{ t("playlists.create") }}</button>
+      <div class="header-actions" v-if="hasPerm('manage_playlists')">
+        <button class="btn-secondary" @click="createSmart()"><Icon name="plus" />{{ smartLabel("新建智能歌单", "New smart playlist") }}</button>
+        <button class="btn-primary" @click="openCreate"><Icon name="plus" />{{ t("playlists.create") }}</button>
+      </div>
     </div>
 
     <!-- ===========================================================
@@ -440,7 +477,7 @@ onBeforeUnmount(() => {
           <div class="playlist-body">
             <div class="playlist-name">{{ p.name }}</div>
             <div class="playlist-meta mono-label">
-              <span>{{ t("playlists.songCount", { n: p.songCount }) }}</span>
+              <span v-if="isSmart(p.id)">{{ smartLabel("智能", "Smart") }} · </span><span>{{ t("playlists.songCount", { n: p.songCount }) }}</span>
               <span>·</span>
               <span>{{ formatDuration(p.duration) }}</span>
               <span>·</span>
@@ -468,8 +505,8 @@ onBeforeUnmount(() => {
           <h1 class="page-title"><button class="back-link" type="button" @click="backToList"><Icon name="left" /> {{ t("playlists.back") }}</button></h1>
         </div>
         <div v-if="canEdit" class="header-actions">
-          <button class="btn-secondary btn-sm" @click="openAddSong"><Icon name="plus" />{{ t("playlists.addSong") }}</button>
-          <button class="btn-secondary btn-sm" @click="openEdit"><Icon name="edit" />{{ t("playlists.edit") }}</button>
+          <button v-if="!isSmart(currentPlaylist.id)" class="btn-secondary btn-sm" @click="openAddSong"><Icon name="plus" />{{ t("playlists.addSong") }}</button>
+          <button class="btn-secondary btn-sm" @click="isSmart(currentPlaylist.id) ? editSmart() : openEdit()"><Icon name="edit" />{{ t("playlists.edit") }}</button>
           <button class="btn-danger btn-sm" @click="deletePlaylist(currentPlaylist)"><Icon name="cross" />{{ t("playlists.delete") }}</button>
         </div>
       </div>
@@ -493,10 +530,12 @@ onBeforeUnmount(() => {
             <Icon name="play" />
             {{ t("playlists.playAll") }}
           </button>
-          <button v-if="canShare && entries.length" class="btn-secondary" style="margin-top: 0.75rem; margin-left: 0.5rem" @click="openPlaylistShare">
+          <button v-if="canShare && entries.length && !isSmart(currentPlaylist.id)" class="btn-secondary" style="margin-top: 0.75rem; margin-left: 0.5rem" @click="openPlaylistShare">
             <Icon name="up" />
             {{ t("playlists.share") }}
           </button>
+          <OfflineCollectionAction class="playlist-offline-actions" kind="playlist" :id="currentPlaylist.id"
+            :title="currentPlaylist.name" :tracks="entries" :loading="detailLoading" />
         </div>
       </div>
 
@@ -516,22 +555,23 @@ onBeforeUnmount(() => {
           <span class="entry-title-cell" @click="playFromEntry(i)">{{ e.title }}</span>
           <span class="entry-artist" @click="playFromEntry(i)">{{ e.artist }}</span>
           <span class="entry-time" @click="playFromEntry(i)">{{ formatDuration(e.duration) }}</span>
-          <div v-if="canEdit" class="entry-actions">
+          <div v-if="canEdit && !isSmart(currentPlaylist.id)" class="entry-actions">
             <button
               class="row-btn"
               :title="t('playlists.moveUp')"
-              :disabled="i === 0"
+              :disabled="reorderBusy || i === 0"
               @click.stop="moveSong(i, -1)"
             ><Icon name="up" /></button>
             <button
               class="row-btn"
               :title="t('playlists.moveDown')"
-              :disabled="i === entries.length - 1"
+              :disabled="reorderBusy || i === entries.length - 1"
               @click.stop="moveSong(i, 1)"
             ><Icon name="down" /></button>
             <button
               class="row-btn danger"
               :title="t('playlists.removeSong')"
+              :disabled="reorderBusy"
               @click.stop="removeSong(i)"
             ><Icon name="cross" /></button>
           </div>
@@ -646,6 +686,8 @@ onBeforeUnmount(() => {
 
     </Teleport>
 
+    <SmartPlaylistDialog v-if="smartDialog" :initial="smartEdit" :preset="smartPreset" @close="smartDialog = false" @saved="smartSaved" />
+
     <ShareDialog
       :open="shareOpen"
       :song-ids="shareSongIds"
@@ -658,6 +700,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.playlist-offline-actions { margin-top: 0.65rem; }
 .playlist-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; padding: 16px; }
 .playlist-detail-sheet > .page-header { flex-wrap: wrap; gap: 16px; }
 .playlist-detail-sheet > .page-header .page-title { font-size: 14px; }

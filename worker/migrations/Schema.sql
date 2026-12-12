@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS offline_owners (
+  username TEXT PRIMARY KEY NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  id TEXT NOT NULL UNIQUE
+);
+
 -- Invite codes: account activation vouchers redeemable at registration or later.
 CREATE TABLE IF NOT EXISTS invite_codes (
   code TEXT PRIMARY KEY,                             -- INV- + 12 base32 chars (ambiguous glyphs excluded)
@@ -589,6 +594,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_objects_legacy_key
 CREATE INDEX IF NOT EXISTS idx_storage_entries_parent ON storage_entries(parent_id);
 CREATE INDEX IF NOT EXISTS idx_storage_entries_object ON storage_entries(object_id);
 CREATE INDEX IF NOT EXISTS idx_storage_entries_instance ON storage_entries(instance_id);
+CREATE INDEX IF NOT EXISTS idx_storage_entries_companion ON storage_entries(companion_of) WHERE companion_of IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS videos (
   id TEXT PRIMARY KEY,
@@ -628,6 +634,40 @@ CREATE TABLE IF NOT EXISTS video_audio_links (
 CREATE INDEX IF NOT EXISTS idx_video_audio_links_audio ON video_audio_links(audio_id, video_id);
 
 -- ============================================================================
+-- R2 trash
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS r2_trash_items (
+  id TEXT PRIMARY KEY,
+  root_entry_id TEXT REFERENCES storage_entries(id) ON DELETE SET NULL,
+  original_path TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file', 'folder')),
+  file_count INTEGER NOT NULL,
+  deleted_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'trashed' CHECK (state IN ('trashed', 'restoring', 'purging'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_r2_trash_items_deleted ON r2_trash_items (deleted_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_r2_trash_items_root ON r2_trash_items (root_entry_id);
+
+CREATE TABLE IF NOT EXISTS r2_trash_visible_media (
+  kind TEXT NOT NULL CHECK (kind IN ('audio', 'video')),
+  id TEXT NOT NULL,
+  PRIMARY KEY (kind, id)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS r2_trash_objects (
+  physical_key TEXT PRIMARY KEY,
+  object_id TEXT REFERENCES storage_objects(id) ON DELETE RESTRICT,
+  trash_id TEXT NOT NULL REFERENCES r2_trash_items(id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_r2_trash_objects_item ON r2_trash_objects (trash_id, physical_key);
+
+CREATE INDEX IF NOT EXISTS idx_r2_trash_objects_object ON r2_trash_objects (object_id);
+
+CREATE INDEX IF NOT EXISTS idx_instances_storage_uri ON song_instances (storage_uri);
+
+-- ============================================================================
 -- 11. Annotations (user-specific: play counts, ratings, stars)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS annotations (
@@ -646,6 +686,23 @@ CREATE INDEX IF NOT EXISTS idx_annotations_item ON annotations(item_type, item_i
 CREATE INDEX IF NOT EXISTS idx_annotations_starred ON annotations(user_id, item_type, starred);
 CREATE INDEX IF NOT EXISTS idx_annotations_rating ON annotations(user_id, item_type, rating);
 CREATE INDEX IF NOT EXISTS idx_annotations_played ON annotations(user_id, item_type, play_date);
+
+CREATE TABLE IF NOT EXISTS listening_history_settings (
+  username TEXT PRIMARY KEY REFERENCES users(username) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS listening_history_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  song_id TEXT REFERENCES song_masters(id) ON DELETE SET NULL,
+  played_at INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  album TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_listening_history_user_time ON listening_history_events(username, played_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_listening_history_song ON listening_history_events(song_id);
 
 -- Clone identity map: remote Subsonic ids are not always valid local ids.
 -- Persist source-scoped mappings so clone audio, playlists and stars all point
@@ -679,6 +736,16 @@ CREATE TABLE IF NOT EXISTS playlists (
 CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner);
 CREATE INDEX IF NOT EXISTS idx_playlists_owner_public ON playlists(owner, public);
 
+CREATE TABLE IF NOT EXISTS smart_playlists (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  rules TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS idx_smart_playlists_owner ON smart_playlists(owner, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS playlist_songs (
   playlist_id TEXT NOT NULL,
   song_master_id TEXT NOT NULL,
@@ -688,6 +755,7 @@ CREATE TABLE IF NOT EXISTS playlist_songs (
   FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
   FOREIGN KEY (song_master_id) REFERENCES song_masters(id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_playlist_songs_master ON playlist_songs(song_master_id);
 
 -- ============================================================================
 -- 13. Transcode Queue (async transcode jobs)
@@ -708,6 +776,8 @@ CREATE TABLE IF NOT EXISTS transcode_jobs (
   FOREIGN KEY (output_instance_id) REFERENCES song_instances(id)
 );
 CREATE INDEX IF NOT EXISTS idx_transcode_jobs_status ON transcode_jobs(status);
+CREATE INDEX IF NOT EXISTS idx_transcode_jobs_instance ON transcode_jobs(instance_id);
+CREATE INDEX IF NOT EXISTS idx_transcode_jobs_output ON transcode_jobs(output_instance_id) WHERE output_instance_id IS NOT NULL;
 
 -- ============================================================================
 -- 14. Internet Radio Stations
@@ -810,6 +880,7 @@ CREATE TABLE IF NOT EXISTS bookmarks (
   FOREIGN KEY (song_master_id) REFERENCES song_masters(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks (user_id);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_song ON bookmarks(song_master_id);
 
 CREATE TABLE IF NOT EXISTS play_queues (
   user_id TEXT PRIMARY KEY,
@@ -841,6 +912,33 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_source_started ON scan_jobs (source_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_status ON scan_jobs (status);
+
+CREATE TABLE IF NOT EXISTS storage_scan_runs (
+  source_id TEXT PRIMARY KEY REFERENCES storage_sources(id) ON DELETE CASCADE,
+  job_id TEXT NOT NULL UNIQUE REFERENCES scan_jobs(id) ON DELETE CASCADE,
+  source_type TEXT NOT NULL CHECK (source_type IN ('r2', 's3')),
+  source_config TEXT NOT NULL,
+  etag_check INTEGER NOT NULL DEFAULT 1,
+  dispatch_metadata INTEGER NOT NULL DEFAULT 0,
+  phase TEXT NOT NULL DEFAULT 'listing'
+    CHECK (phase IN ('listing', 'audio', 'videos', 'cleanup')),
+  cursor TEXT,
+  initial_audio_rowid INTEGER NOT NULL DEFAULT 0,
+  initial_video_rowid INTEGER,
+  listing_had_items INTEGER NOT NULL DEFAULT 0,
+  lease_token TEXT,
+  lease_until INTEGER NOT NULL DEFAULT 0,
+  available_at INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_storage_scan_ready ON storage_scan_runs(available_at, job_id);
+CREATE TABLE IF NOT EXISTS storage_scan_seen (
+  job_id TEXT NOT NULL REFERENCES storage_scan_runs(job_id) ON DELETE CASCADE,
+  storage_uri TEXT NOT NULL,
+  PRIMARY KEY (job_id, storage_uri)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_instances_scan_uri ON song_instances(source_id, storage_uri);
 
 -- ============================================================================
 -- 19. Scrape Jobs — metadata scrape audit table

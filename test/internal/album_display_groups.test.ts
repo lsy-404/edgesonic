@@ -27,14 +27,17 @@ function buildDb(): DatabaseSync {
     PRAGMA foreign_keys = ON;
     CREATE TABLE albums (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, year INTEGER,
-      cover_r2_key TEXT, song_count INTEGER DEFAULT 0, created_at INTEGER DEFAULT 1
+      cover_r2_key TEXT, song_count INTEGER DEFAULT 0, created_at INTEGER DEFAULT 1,
+      genre TEXT, duration INTEGER, size INTEGER, compilation INTEGER, updated_at INTEGER
     );
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL,
-      title TEXT NOT NULL, track INTEGER,
+      title TEXT NOT NULL, track INTEGER, disc INTEGER, duration INTEGER, album_artist_id TEXT,
       FOREIGN KEY (album_id) REFERENCES albums(id)
     );
+    CREATE TABLE song_instances (id TEXT PRIMARY KEY, master_id TEXT, missing INTEGER);
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT);
   `);
   const albums = [
     "al-a1", "al-a2", "al-a3", "al-a4",

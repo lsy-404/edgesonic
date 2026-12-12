@@ -42,6 +42,7 @@ import { sniffImageMime, resolveImageMime } from "../../utils/imageType";
 import { getSourceCredentials } from "../../adapters/index";
 import { wakePool } from "./work";
 import { applyHistoricalSongDedupe, previewHistoricalSongDedupe } from "../../utils/historicalSongDedupe";
+import { lockR2HardDelete, unlockR2HardDelete } from "../../utils/storageTrash";
 
 export const maintenanceRoutes = new Hono<{
   Bindings: Env;
@@ -375,7 +376,8 @@ maintenanceRoutes.get("/maintenance/orphanSongs",
             MIN(si.suffix) AS suffix,
             COALESCE(SUM(si.size), 0) AS total_size,
             MAX(si.tag_scanned) AS tag_scanned,
-            MAX(si.missing) AS missing
+            MAX(si.missing) AS missing,
+            MAX(CASE WHEN si.storage_uri LIKE 'r2://objects/%' THEN 1 ELSE 0 END) AS native_r2
      FROM song_masters sm
      LEFT JOIN song_instances si ON si.master_id = sm.id
      WHERE sm.artist_id = 'unknown-artist' OR sm.album_id = 'pending-uploads'
@@ -386,12 +388,13 @@ maintenanceRoutes.get("/maintenance/orphanSongs",
   ).all<{
     master_id: string; title: string; album_id: string; artist_id: string; created_at: number;
     instance_count: number; suffix: string | null; total_size: number;
-    tag_scanned: number | null; missing: number | null;
+    tag_scanned: number | null; missing: number | null; native_r2: number;
   }>()).results;
+  const archived = await archivedOrphanMasters(env.DB, rows.filter(row => row.native_r2).map(row => row.master_id));
 
   return c.json({
     ok: true,
-    songs: rows.map((r) => ({
+    songs: rows.filter(row => !archived.has(row.master_id)).map((r) => ({
       masterId: r.master_id,
       title: r.title,
       albumId: r.album_id,
@@ -406,6 +409,16 @@ maintenanceRoutes.get("/maintenance/orphanSongs",
     })),
   });
 });
+
+async function archivedOrphanMasters(db: D1Database, masterIds: string[]): Promise<Set<string>> {
+  if (!masterIds.length) return new Set();
+  const { results } = await db.prepare(
+    `SELECT DISTINCT si.master_id FROM song_instances si
+      JOIN storage_entries e ON e.instance_id = si.id AND e.source_id = 'r2-trash'
+      WHERE si.master_id IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(masterIds)).all<{ master_id: string }>();
+  return new Set(results.map(row => row.master_id));
+}
 
 // ---------------------------------------------------------------------------
 // POST /edgesonic/maintenance/orphanSongs/delete  body: { masterIds: string[] }
@@ -436,13 +449,32 @@ maintenanceRoutes.post("/maintenance/orphanSongs/delete",
 
   const items: Array<{ masterId: string; ok: boolean; error?: string }> = [];
   for (const masterId of masterIds) {
+    const locked = new Set<string>();
+    let deletionStarted = false;
     try {
       const master = await env.DB.prepare("SELECT album_id FROM song_masters WHERE id = ?")
         .bind(masterId).first<{ album_id: string }>();
       const instances = (await env.DB.prepare(
         "SELECT storage_uri FROM song_instances WHERE master_id = ?",
       ).bind(masterId).all<{ storage_uri: string }>()).results;
+      const nativeR2 = instances.filter(inst => inst.storage_uri.startsWith("r2://objects/"));
+      if (nativeR2.length) {
+        if ((await archivedOrphanMasters(env.DB, [masterId])).has(masterId)) {
+          throw new Error("This song has an entry in the trash");
+        }
+        for (const inst of nativeR2) {
+          const key = inst.storage_uri.slice("r2://".length);
+          const object = await env.DB.prepare("SELECT id FROM storage_objects WHERE physical_key = ?")
+            .bind(key).first<{ id: string }>();
+          if (!object || locked.has(object.id)) continue;
+          if (!await lockR2HardDelete(env.DB, object.id, { masterId })) {
+            throw new Error("A file is shared, in the trash, or being changed");
+          }
+          locked.add(object.id);
+        }
+      }
 
+      deletionStarted = true;
       for (const inst of instances) {
         try {
           if (inst.storage_uri.startsWith("r2://")) {
@@ -476,8 +508,12 @@ maintenanceRoutes.post("/maintenance/orphanSongs/delete",
           "DELETE FROM albums WHERE id = ? AND id != 'pending-uploads' AND NOT EXISTS (SELECT 1 FROM song_masters WHERE album_id = albums.id)",
         ).bind(master?.album_id ?? null),
       ]);
+      for (const objectId of locked) await unlockR2HardDelete(env.DB, objectId);
       items.push({ masterId, ok: true });
     } catch (e) {
+      if (!deletionStarted) {
+        for (const objectId of locked) await unlockR2HardDelete(env.DB, objectId).catch(() => {});
+      }
       items.push({ masterId, ok: false, error: e instanceof Error ? e.message : String(e) });
     }
   }

@@ -36,6 +36,7 @@ import { getFeatureString } from "../utils/features";
 import { reclaimStaleWork } from "../utils/workReclaim";
 import { parseWorkTaskTypes, type WorkTaskType } from "./workTaskTypes";
 import { signUploadToken } from "../utils/workUploadToken";
+import { nextObjectScanAt } from "../utils/objectScanState";
 
 interface HeldClaim {
   id: string;
@@ -67,16 +68,27 @@ const PING = "ping";
 const PONG = "pong";
 const SWEEP_INTERVAL_MS = 60_000;
 const SOCKET_STALE_MS = 55_000;
+const SCAN_COORDINATOR_NAME = "storage-scans";
+const SCAN_ALARM_DELAY_MS = 1_000;
 
 export class WorkCoordinator implements DurableObject {
   constructor(private state: DurableObjectState, private env: Env) {
-    this.state.setWebSocketAutoResponse(
-      new WebSocketRequestResponsePair(PING, PONG),
-    );
+    if (!this.isStorageScanCoordinator()) {
+      this.state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair(PING, PONG),
+      );
+    }
   }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
+    if (this.isStorageScanCoordinator()) {
+      if (url.pathname !== "/scan/notify" || req.method !== "POST") {
+        return new Response("not found", { status: 404 });
+      }
+      await this.scheduleStorageScanAlarm();
+      return new Response(null, { status: 204 });
+    }
     switch (url.pathname) {
       case "/join": return this.join(req);
       case "/notify": return this.notify();
@@ -219,6 +231,12 @@ export class WorkCoordinator implements DurableObject {
   }
 
   async alarm(): Promise<void> {
+    if (this.isStorageScanCoordinator()) {
+      const { resumeObjectScans } = await import("../utils/objectScan");
+      await resumeObjectScans(this.env);
+      await this.scheduleStorageScanAlarm();
+      return;
+    }
     try {
       await reclaimStaleWork(this.env, false);
       const live = this.liveAgents();
@@ -238,6 +256,21 @@ export class WorkCoordinator implements DurableObject {
       if (live || claimed) {
         await this.state.storage.setAlarm(Date.now() + SWEEP_INTERVAL_MS);
       }
+    }
+  }
+
+  private isStorageScanCoordinator(): boolean {
+    const namespace = this.env.WORK_COORDINATOR;
+    return namespace !== undefined && this.state.id.equals(namespace.idFromName(SCAN_COORDINATOR_NAME));
+  }
+
+  private async scheduleStorageScanAlarm(): Promise<void> {
+    const next = await nextObjectScanAt(this.env.DB);
+    if (next === null) return;
+    const time = Math.max(Date.now() + SCAN_ALARM_DELAY_MS, next);
+    const pending = await this.state.storage.getAlarm();
+    if (pending === null || time < pending) {
+      await this.state.storage.setAlarm(time);
     }
   }
 
@@ -483,4 +516,17 @@ export async function notifyCoordinator(env: Env): Promise<void> {
   if (!env.WORK_COORDINATOR) return;
   const id = env.WORK_COORDINATOR.idFromName("pool");
   await env.WORK_COORDINATOR.get(id).fetch("https://coordinator/notify");
+}
+
+export async function notifyStorageScanCoordinator(env: Env): Promise<boolean> {
+  const namespace = env.WORK_COORDINATOR;
+  if (!namespace) return false;
+  try {
+    const id = namespace.idFromName(SCAN_COORDINATOR_NAME);
+    const response = await namespace.get(id).fetch("https://coordinator/scan/notify", { method: "POST" });
+    return response.ok;
+  } catch (error) {
+    console.error("could not notify storage scan coordinator:", error);
+    return false;
+  }
 }

@@ -79,11 +79,16 @@ function makeR2Bucket() {
 function buildDb(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, cover_r2_key TEXT);
+    CREATE TABLE albums (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, cover_r2_key TEXT, year INTEGER, genre TEXT,
+      song_count INTEGER, duration INTEGER, size INTEGER, compilation INTEGER, created_at INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE song_artists (song_id TEXT, artist_id TEXT);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL,
-      title TEXT NOT NULL, track INTEGER, disc INTEGER, duration INTEGER,
+      album_artist_id TEXT, title TEXT NOT NULL, track INTEGER, disc INTEGER, duration INTEGER,
       created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
     );
     CREATE TABLE song_instances (

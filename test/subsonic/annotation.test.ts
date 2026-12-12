@@ -141,6 +141,7 @@ function buildDb() {
       suffix TEXT DEFAULT '', content_type TEXT, bit_rate INTEGER, size INTEGER,
       duration INTEGER, missing INTEGER DEFAULT 0
     );
+    CREATE TABLE storage_entries (instance_id TEXT, kind TEXT, path TEXT, source_id TEXT);
     -- Peer-sync config lookup runs in the background after star/unstar.
     CREATE TABLE user_settings (
       username TEXT NOT NULL,

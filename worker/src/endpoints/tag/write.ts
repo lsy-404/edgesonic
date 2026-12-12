@@ -25,6 +25,7 @@ import {
 } from "../../utils/artistCredits";
 import { retainCompilationAlbum } from "../../utils/albumIdentity";
 import { createQueries } from "../../db/queries";
+import type { SongInstance } from "../../types/entities";
 
 type Queries = ReturnType<typeof createQueries>;
 import { requiredPrefixLen, rebuildTagPrefix, planWavRewrite } from "../../utils/tagwrite";
@@ -81,6 +82,12 @@ interface FileResult {
   written: boolean;
   reason?: string;
   sidecar?: string;
+}
+
+interface FileRewrite {
+  written: boolean;
+  reason?: string;
+  newSize?: number;
 }
 
 interface ApplyResult {
@@ -378,14 +385,10 @@ async function applyTagsToSong(
   }
   if (!Object.keys(tags).length && !cover && lyricsKeyword === KW_WRITE) {
     const instances = await queries.getSongInstances(master.id);
-    const files = [...sidecarFiles];
-    for (const inst of instances) {
-      const res = libraryLyrics
-        ? await rewriteInstance(env, sources, inst.storage_uri, (inst.suffix || "").toLowerCase(), inst.content_type, { lyrics: libraryLyrics }).catch((e): { written: boolean; reason?: string } => ({ written: false, reason: e instanceof Error ? e.message : String(e) }))
-        : { written: false, reason: "no lyrics in library" };
-      files.push({ instanceId: inst.id, uri: inst.storage_uri, written: res.written, reason: res.reason });
-    }
-    return { ok: true, masterId: master.id, albumId: master.album_id, artistId: master.artist_id, files };
+    const files = libraryLyrics
+      ? await writeTagFiles(env, sources, instances, { lyrics: libraryLyrics })
+      : instances.map(inst => ({ instanceId: inst.id, uri: inst.storage_uri, written: false, reason: "no lyrics in library" }));
+    return { ok: true, masterId: master.id, albumId: master.album_id, artistId: master.artist_id, files: [...sidecarFiles, ...files] };
   }
 
   // --- D1 relink (same id derivation as scanTags so edits and scans converge) ---
@@ -393,17 +396,7 @@ async function applyTagsToSong(
   if (!Object.keys(tags).length && cover) {
     if (editedCover) await saveLibraryCover(env, master.id, master.album_id, editedCover);
     const instances = await queries.getSongInstances(master.id);
-    const files: FileResult[] = [];
-    for (const inst of instances) {
-      const res = await rewriteInstance(env, sources, inst.storage_uri, (inst.suffix || "").toLowerCase(), inst.content_type, tags, cover)
-        .catch((e): { written: boolean; reason?: string; newSize?: number } =>
-          ({ written: false, reason: e instanceof Error ? e.message : String(e) }));
-      if (res.written && typeof res.newSize === "number") {
-        await db.prepare("UPDATE song_instances SET size = ?, updated_at = ? WHERE id = ?")
-          .bind(res.newSize, Math.floor(Date.now() / 1000), inst.id).run();
-      }
-      files.push({ instanceId: inst.id, uri: inst.storage_uri, written: res.written, reason: res.reason });
-    }
+    const files = await writeTagFiles(env, sources, instances, tags, cover);
     return { ok: true, masterId: master.id, albumId: master.album_id, artistId: master.artist_id, files: [...sidecarFiles, ...files] };
   }
 
@@ -493,38 +486,69 @@ async function applyTagsToSong(
   }
   if (editedCover) await saveLibraryCover(env, master.id, albumId, editedCover);
 
-  // refresh aggregates for both the new and the vacated album
-  for (const aid of new Set([albumId, oldAlbumId])) {
-    await db.prepare(
-      `UPDATE albums SET
-         song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = ?),
-         size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
-                 JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = ?),
-         updated_at = ?
-       WHERE id = ?`
-    ).bind(aid, aid, now, aid).run();
-  }
   if (albumId !== oldAlbumId) {
     await db.prepare("DELETE FROM albums WHERE id = ? AND NOT EXISTS (SELECT 1 FROM song_masters WHERE album_id = ?)")
       .bind(oldAlbumId, oldAlbumId).run();
   }
   await deleteUnusedArtists(db, displacedArtistIds);
 
-  // --- file write-back per instance ---
   const instances = await queries.getSongInstances(master.id);
-  const files: FileResult[] = [...sidecarFiles];
-  for (const inst of instances) {
-    const res = await rewriteInstance(env, sources, inst.storage_uri, (inst.suffix || "").toLowerCase(), inst.content_type, tags, cover)
-      .catch((e): { written: boolean; reason?: string; newSize?: number } =>
-        ({ written: false, reason: e instanceof Error ? e.message : String(e) }));
-    if (res.written && typeof res.newSize === "number") {
-      await db.prepare("UPDATE song_instances SET size = ?, updated_at = ? WHERE id = ?")
-        .bind(res.newSize, now, inst.id).run();
-    }
-    files.push({ instanceId: inst.id, uri: inst.storage_uri, written: res.written, reason: res.reason });
-  }
+  const files = await writeTagFiles(env, sources, instances, tags, cover, [albumId, oldAlbumId]);
+  return { ok: true, masterId: master.id, albumId, artistId, files: [...sidecarFiles, ...files] };
+}
 
-  return { ok: true, masterId: master.id, albumId, artistId, files };
+async function writeTagFiles(
+  env: Env,
+  sources: Map<string, SourceRow>,
+  instances: SongInstance[],
+  tags: SongTags,
+  cover?: TagWriteCover,
+  albumIds: string[] = [],
+): Promise<FileResult[]> {
+  const files: FileResult[] = [];
+  const rewrites = new Map<string, FileRewrite>();
+  for (const inst of instances) {
+    const uri = inst.storage_uri;
+    let result = rewrites.get(uri);
+    if (!result) {
+      result = await rewriteInstance(env, sources, uri, (inst.suffix || "").toLowerCase(), inst.content_type, tags, cover)
+        .catch((error): FileRewrite => ({ written: false, reason: error instanceof Error ? error.message : String(error) }));
+      rewrites.set(uri, result);
+    }
+    files.push({ instanceId: inst.id, uri, written: result.written, reason: result.reason });
+  }
+  const db = env.DB;
+  const now = Math.floor(Date.now() / 1000);
+  const changes: D1PreparedStatement[] = [];
+  const writtenUris: string[] = [];
+  for (const [uri, result] of rewrites) {
+    if (!result.written || result.newSize === undefined) continue;
+    writtenUris.push(uri);
+    changes.push(db.prepare("UPDATE song_instances SET size = ?, updated_at = ? WHERE storage_uri = ? AND size IS NOT ?")
+      .bind(result.newSize, now, uri, result.newSize));
+    if (uri.startsWith("r2://objects/")) {
+      changes.push(db.prepare("UPDATE storage_objects SET size = ?, updated_at = ? WHERE physical_key = ? AND size IS NOT ?")
+        .bind(result.newSize, now, uri.slice("r2://".length), result.newSize));
+    }
+  }
+  if (albumIds.length || changes.length) {
+    changes.push(db.prepare(
+      `UPDATE albums SET
+         song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = albums.id),
+         duration = (SELECT COALESCE(SUM(duration), 0) FROM song_masters WHERE album_id = albums.id),
+         size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
+                  JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = albums.id),
+         updated_at = ?
+       WHERE id IN (
+         SELECT value FROM json_each(?)
+         UNION
+         SELECT sm.album_id FROM song_masters sm JOIN song_instances si ON si.master_id = sm.id
+            WHERE si.storage_uri IN (SELECT value FROM json_each(?))
+       )`,
+    ).bind(now, JSON.stringify(albumIds), JSON.stringify(writtenUris)));
+    await db.batch(changes);
+  }
+  return files;
 }
 
 async function saveLibraryCover(env: Env, masterId: string, albumId: string, cover: TagWriteCover): Promise<void> {
@@ -631,7 +655,7 @@ async function rewriteInstance(
   contentType: string | null,
   tags: SongTags,
   cover?: TagWriteCover,
-): Promise<{ written: boolean; reason?: string; newSize?: number }> {
+): Promise<FileRewrite> {
   if (suffix !== "mp3" && suffix !== "flac" && suffix !== "wav" && suffix !== "m4a" && suffix !== "mp4") return { written: false, reason: `format .${suffix} not rewritable` };
 
   if (uri.startsWith("r2://")) {

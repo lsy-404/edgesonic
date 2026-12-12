@@ -713,102 +713,59 @@ const REDISPATCH_CONFLICT_CLAUSE = `
      WHERE work_queue.status IN ('completed', 'failed', 'canceled')
        AND (work_queue.status != 'completed' OR work_queue.error_message IS NULL)`;
 
-// `env` is required: nothing pulls from the queue any more, so a row inserted
-// without waking the coordinator waits for the reclaim sweep. Callers that
-// must defer the wake — because they still have to patch the payload before
-// it is safe to hand out — pass `{ wake: false }` and call wakePool
-// themselves once the row is complete.
+export function prepareWork(
+  db: D1Database,
+  input: DispatchInput,
+  condition?: { sql: string; bindings: unknown[] },
+): { id: string; statement: D1PreparedStatement } {
+  const id = input.dedupKey
+    ? `wt-${input.taskType}-${input.dedupKey}`
+    : "wq-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
+  const requiredCapsJson = input.requiredCaps?.length ? JSON.stringify(input.requiredCaps) : null;
+  const insertVerb = input.dedupKey && !input.upsert ? "INSERT OR IGNORE INTO" : "INSERT INTO";
+  const conflictClause = input.dedupKey && input.upsert ? REDISPATCH_CONFLICT_CLAUSE : "";
+  const row = "?, ?, ?, ?, ?, 'queued', ?, ?";
+  const values = condition ? `SELECT ${row} WHERE ${condition.sql}` : `VALUES (${row})`;
+  const statement = db.prepare(
+    `${insertVerb} work_queue (id, task_type, payload, required_caps, priority,
+                              status, max_attempts, expires_at)
+     ${values}${conflictClause}`,
+  ).bind(id, input.taskType, JSON.stringify(input.payload), requiredCapsJson,
+    clampInt(input.priority ?? 5, 1, 10), clampInt(input.maxAttempts ?? 3, 1, 10),
+    input.expiresAt ?? null, ...(condition?.bindings ?? []));
+  return { id, statement };
+}
+
 export async function dispatchWork(
   db: D1Database,
   input: DispatchInput,
   env: Env,
   opts: { wake?: boolean } = {},
 ): Promise<string> {
-  // a re-dispatch becomes a no-op; the caller still gets the canonical id back
-  // and can look it up regardless of whether the INSERT actually inserted.
-  const id = input.dedupKey
-    ? `wt-${input.taskType}-${input.dedupKey}`
-    : "wq-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
-  const priority = clampInt(input.priority ?? 5, 1, 10);
-  const maxAttempts = clampInt(input.maxAttempts ?? 3, 1, 10);
-  const requiredCapsJson = input.requiredCaps && input.requiredCaps.length > 0
-    ? JSON.stringify(input.requiredCaps)
-    : null;
-  const insertVerb = input.dedupKey && !input.upsert ? "INSERT OR IGNORE INTO" : "INSERT INTO";
-  const conflictClause = input.dedupKey && input.upsert ? REDISPATCH_CONFLICT_CLAUSE : "";
-  await db.prepare(
-    `${insertVerb} work_queue (id, task_type, payload, required_caps, priority,
-                              status, max_attempts, expires_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)${conflictClause}`,
-  ).bind(
-    id,
-    input.taskType,
-    JSON.stringify(input.payload),
-    requiredCapsJson,
-    priority,
-    maxAttempts,
-    input.expiresAt ?? null,
-  ).run();
+  const { id, statement } = prepareWork(db, input);
+  await statement.run();
   if (opts.wake !== false) await wakePool(env);
   return id;
 }
 
-// A coordinator that is unreachable, unconfigured or mid-restart must never
-// fail the enqueue — the row is already durable, and the reclaim sweep plus
-// the next dispatch trigger will still find it.
+// Failed notifications leave the durable queue available to the reclaim sweep.
 export async function wakePool(env: Env): Promise<void> {
   try { await notifyCoordinator(env); }
   catch (e) { console.error("[work] coordinator notify failed:", e); }
 }
 
-// Batch dispatch for scan results.
-// One D1 INSERT per row via batch(), in chunks of 80 to stay under the D1
-// batch limit. Returns the list of created ids so the caller can log.
 export async function dispatchWorkBatch(
   db: D1Database,
   inputs: DispatchInput[],
   env: Env,
 ): Promise<string[]> {
-  const ids: string[] = [];
-  if (inputs.length === 0) return ids;
-
-  const stmts: D1PreparedStatement[] = [];
-  for (const input of inputs) {
-    // Per-row decision so the same batch can mix deduped + non-deduped rows.
-    const id = input.dedupKey
-      ? `wt-${input.taskType}-${input.dedupKey}`
-      : "wq-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
-    ids.push(id);
-    const priority = clampInt(input.priority ?? 5, 1, 10);
-    const maxAttempts = clampInt(input.maxAttempts ?? 3, 1, 10);
-    const requiredCapsJson = input.requiredCaps && input.requiredCaps.length > 0
-      ? JSON.stringify(input.requiredCaps)
-      : null;
-    const insertVerb = input.dedupKey && !input.upsert ? "INSERT OR IGNORE INTO" : "INSERT INTO";
-    const conflictClause = input.dedupKey && input.upsert ? REDISPATCH_CONFLICT_CLAUSE : "";
-    stmts.push(
-      db.prepare(
-        `${insertVerb} work_queue (id, task_type, payload, required_caps, priority,
-                                    status, max_attempts, expires_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)${conflictClause}`,
-      ).bind(
-        id,
-        input.taskType,
-        JSON.stringify(input.payload),
-        requiredCapsJson,
-        priority,
-        maxAttempts,
-        input.expiresAt ?? null,
-      ),
-    );
+  if (inputs.length === 0) return [];
+  const work = inputs.map((input) => prepareWork(db, input));
+  for (let i = 0; i < work.length; i += 80) {
+    await db.batch(work.slice(i, i + 80).map((item) => item.statement));
   }
-  for (let i = 0; i < stmts.length; i += 80) {
-    await db.batch(stmts.slice(i, i + 80));
-  }
-  // One wake for the whole batch: the coordinator drains as much as the
-  // connected pool has capacity for, and freed capacity re-triggers dispatch.
   await wakePool(env);
-  return ids;
+  return work.map((item) => item.id);
 }
 
 // ===========================================================================

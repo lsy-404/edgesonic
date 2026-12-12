@@ -36,8 +36,10 @@
 // song_masters) so a re-clone is a no-op; annotations / playlists /
 // users / credentials use UPSERT so re-cloning refreshes the local copy.
 
+import { isSmartPlaylistId } from "../../../../shared/smartPlaylists";
 import { Hono } from "hono";
 import { md5 } from "../../utils/md5";
+import { playlistSongsInsert, playlistStatsUpdate } from "../../db/queries";
 import { GUEST_USERNAME, permissionMiddleware, hashWebPassword } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import type { User } from "../../types/entities";
@@ -793,6 +795,7 @@ cloneRoutes.post("/clone/upsertPlaylist", async (c) => {
   }>().catch(() => ({} as { playlist?: { id: string; name: string; owner?: string; public?: boolean | null; comment?: string | null }; entries?: Array<string | CloneSongRef>; append?: boolean; sourceKey?: string }));
 
   const { playlist, entries } = body;
+  if (playlist?.id && isSmartPlaylistId(playlist.id)) return c.json({ ok: false, error: "Smart playlists cannot be cloned" }, 400);
   if (!playlist || !playlist.id || !playlist.name) {
     return c.json({ ok: false, error: "Missing playlist fields" }, 400);
   }
@@ -814,15 +817,16 @@ cloneRoutes.post("/clone/upsertPlaylist", async (c) => {
   const resolved = await resolveCloneSongRefs(db, sourceKey, refs, localSongs);
   const songIds = resolved.ids;
 
+  const statements: D1PreparedStatement[] = [];
   if (!append) {
-    await db.batch([
+    statements.push(
       db.prepare(
         `INSERT OR REPLACE INTO playlists
            (id, name, owner, public, song_count, duration, comment, created_at, updated_at)
          VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?)`,
       ).bind(playlistId, playlist.name, owner, playlist.public ? 1 : 0, playlist.comment ?? null, now, now),
       db.prepare("DELETE FROM playlist_songs WHERE playlist_id = ?").bind(playlistId),
-    ]);
+    );
   } else {
     const exists = await db.prepare("SELECT id FROM playlists WHERE id = ? AND owner = ?")
       .bind(playlistId, owner).first<{ id: string }>();
@@ -831,35 +835,9 @@ cloneRoutes.post("/clone/upsertPlaylist", async (c) => {
     }
   }
 
-  // Position base = current tail (0 on the replace path since we just cleared).
-  let base = 0;
-  if (append) {
-    const cnt = await db.prepare("SELECT COUNT(*) AS c FROM playlist_songs WHERE playlist_id = ?")
-      .bind(playlistId).first<{ c: number }>();
-    base = cnt?.c ?? 0;
-  }
-
-  if (songIds.length > 0) {
-    const insertStmts: D1PreparedStatement[] = [];
-    let pos = base;
-    for (const sid of songIds) {
-      insertStmts.push(
-        db.prepare("INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at) VALUES (?, ?, ?, ?)")
-          .bind(playlistId, sid, pos, now),
-      );
-      pos++;
-    }
-    if (insertStmts.length > 0) await db.batch(insertStmts);
-  }
-
-  // Resync header count + duration from the actual rows (covers replace + append).
-  const totals = await db.prepare(
-    `SELECT COUNT(*) AS c, COALESCE(SUM(sm.duration), 0) AS d
-       FROM playlist_songs ps JOIN song_masters sm ON sm.id = ps.song_master_id
-      WHERE ps.playlist_id = ?`,
-  ).bind(playlistId).first<{ c: number; d: number }>();
-  await db.prepare("UPDATE playlists SET song_count = ?, duration = ?, updated_at = ? WHERE id = ?")
-    .bind(totals?.c ?? 0, totals?.d ?? 0, now, playlistId).run();
+  if (songIds.length) statements.push(playlistSongsInsert(db, playlistId, songIds, now));
+  statements.push(playlistStatsUpdate(db, playlistId, now));
+  await db.batch(statements);
 
   return c.json({ ok: true, playlistId, inserted: songIds.length, unmatched: resolved.unmatched, owner, append });
 });

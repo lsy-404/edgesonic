@@ -70,6 +70,7 @@ function makeD1(sqlite: DatabaseSync): any {
 function buildDb(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
     CREATE TABLE albums (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -94,10 +95,13 @@ function buildDb(): DatabaseSync {
     );
     -- song_instances exists so a stray covers.resolveAlbumCover call would
     -- still find something; we expect the new code to never reach it.
+    CREATE TABLE song_artists (song_id TEXT, artist_id TEXT);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY,
       album_id TEXT,
       artist_id TEXT,
+      album_artist_id TEXT,
+      duration INTEGER,
       title TEXT,
       cover_r2_key TEXT,
       created_at INTEGER DEFAULT 0,

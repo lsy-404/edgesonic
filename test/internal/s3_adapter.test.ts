@@ -25,7 +25,8 @@
 //
 // Run: cd worker && pnpm test --reporter=verbose 2>&1 | grep s3_adapter
 
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { createDb, makeD1 } from "../helpers/albumListeningDb";
 import { parseS3RootPath, createS3Adapter, listS3Objects } from "../../worker/src/adapters/s3";
 import { buildAuthorizationHeader } from "../../worker/src/utils/sigv4";
 import { getS3Config } from "../../worker/src/adapters/index";
@@ -40,101 +41,10 @@ function assert(cond: unknown, msg: string) {
 // ---------------------------------------------------------------------------
 // D1 shim (reused from r2_presign.test.ts pattern)
 // ---------------------------------------------------------------------------
-function makeD1(sqlite: DatabaseSync): any {
-  function prepare(query: string) {
-    const stmt = sqlite.prepare(query);
-    let boundArgs: any[] = [];
-    return {
-      bind(...args: any[]) { boundArgs = args; return this; },
-      async first<T = any>(): Promise<T | null> {
-        return (stmt.get(...boundArgs) ?? null) as T | null;
-      },
-      async all<T = any>(): Promise<{ results: T[]; success: true; meta: any }> {
-        return { results: stmt.all(...boundArgs) as T[], success: true, meta: {} };
-      },
-      async run() {
-        const info = stmt.run(...boundArgs);
-        return { success: true, meta: { changes: Number((info as any).changes ?? 0) } };
-      },
-    };
-  }
-  return {
-    prepare,
-    async batch(stmts: any[]) {
-      const results = [];
-      for (const s of stmts) results.push(await s.run());
-      return results;
-    },
-  };
-}
-
 function buildFullDb(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(`
-    CREATE TABLE storage_sources (
-      id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-      base_url TEXT NOT NULL, username TEXT, password TEXT,
-      password_encrypted TEXT, presign_username TEXT, presign_password TEXT,
-      root_path TEXT NOT NULL DEFAULT '',
-      region TEXT NOT NULL DEFAULT 'us-east-1',
-      last_sync INTEGER, enabled INTEGER DEFAULT 1,
-      mode TEXT NOT NULL DEFAULT 'library',
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE artists (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT,
-      image_r2_key TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE albums (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT,
-      year INTEGER, genre TEXT, cover_r2_key TEXT,
-      song_count INTEGER DEFAULT 0, duration INTEGER DEFAULT 0,
-      size INTEGER DEFAULT 0, compilation INTEGER DEFAULT 0,
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE song_masters (
-      id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL,
-      album_artist_id TEXT, title TEXT NOT NULL, sort_title TEXT,
-      track INTEGER, disc INTEGER, duration INTEGER, genre TEXT,
-      compilation INTEGER DEFAULT 0, participants TEXT, lyrics TEXT,
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE song_instances (
-      id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT,
-      source_type TEXT DEFAULT 'original', source_dedup_key TEXT,
-      parent_instance_id TEXT, storage_uri TEXT NOT NULL,
-      transcode_profile TEXT, suffix TEXT NOT NULL DEFAULT '',
-      content_type TEXT, bit_rate INTEGER, sample_rate INTEGER,
-      bit_depth INTEGER, channels INTEGER, duration INTEGER,
-      size INTEGER, missing INTEGER DEFAULT 0,
-      tag_scanned INTEGER NOT NULL DEFAULT 0,
-      source_etag TEXT, source_last_modified INTEGER,
-      expires_at INTEGER, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE scan_jobs (
-      id TEXT PRIMARY KEY, source_id TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'running',
-      total_items INTEGER NOT NULL DEFAULT 0,
-      scanned_items INTEGER NOT NULL DEFAULT 0,
-      error_message TEXT, started_at INTEGER NOT NULL DEFAULT 0, ended_at INTEGER
-    );
-    CREATE TABLE work_queue (
-      id TEXT PRIMARY KEY, task_type TEXT NOT NULL, payload TEXT NOT NULL,
-      required_caps TEXT, priority INTEGER NOT NULL DEFAULT 5,
-      status TEXT NOT NULL DEFAULT 'queued',
-      claimed_by TEXT, claimed_at INTEGER, heartbeat_at INTEGER,
-      result_json TEXT, error_message TEXT,
-      attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
-      created_at INTEGER NOT NULL DEFAULT 0, expires_at INTEGER
-    );
-  `);
-  return sqlite;
+  return createDb();
 }
 
-// ---------------------------------------------------------------------------
-// Fetch mock helpers
-// ---------------------------------------------------------------------------
-type FetchFn = typeof globalThis.fetch;
 const originalFetch = globalThis.fetch;
 
 function mockFetch(handler: (req: Request) => Response | Promise<Response>) {

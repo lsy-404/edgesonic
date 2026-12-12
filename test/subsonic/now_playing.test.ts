@@ -76,6 +76,7 @@ function buildDb() {
       enabled INTEGER DEFAULT 0, max_rph INTEGER DEFAULT 0,
       PRIMARY KEY (level, permission)
     );
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
     CREATE TABLE artists (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT,
       image_r2_key TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0

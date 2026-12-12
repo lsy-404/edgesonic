@@ -353,9 +353,95 @@ async function saveFileVideo(env: Env, input: {
     input.storageEntryId, input.storageUri, input.now, input.now).run();
 }
 
-export async function syncScannedVideos(db: D1Database, sourceId: string, type: "r2" | "webdav" | "s3",
-  files: Array<{ path: string; size: number; contentType?: string | null; etag?: string | null; lastModified?: number | null }>, complete = false,
-  listingHadItems = files.length > 0, mode?: string | null): Promise<void> {
+type ScannedVideoFile = {
+  path: string;
+  size: number;
+  contentType?: string | null;
+  etag?: string | null;
+  lastModified?: number | null;
+};
+
+type ScannedVideoPrior = {
+  id: string;
+  size: number | null;
+  suffix: string | null;
+  content_type: string | null;
+  revision: string;
+};
+
+export type ObjectScannedVideo = ScannedVideoFile & {
+  uri: string;
+  suffix: string;
+  entry?: { id: string; objectId: string; physicalKey: string };
+};
+
+function scannedVideoStatement(
+  db: D1Database,
+  sourceId: string,
+  file: ObjectScannedVideo,
+  now: number,
+  prior: ScannedVideoPrior | undefined,
+  mode?: string | null,
+): D1PreparedStatement | null {
+  const { suffix } = file;
+  const contentType = resolvedVideoContentType(file.contentType, suffix);
+  const revision = `${file.etag || ""}:${file.lastModified || ""}:${file.size}:${suffix}`;
+  const guard = file.entry
+    ? `EXISTS (SELECT 1 FROM storage_entries e JOIN storage_objects o ON o.id = e.object_id
+                WHERE e.id = ? AND e.source_id = ? AND e.kind = 'file' AND e.path = ?
+                  AND o.id = ? AND o.physical_key = ?)`
+    : "";
+  const guardBinds = file.entry ? [file.entry.id, sourceId, file.path, file.entry.objectId, file.entry.physicalKey] : [];
+  if (prior) {
+    const changed = Number(prior.size !== file.size || prior.suffix !== suffix
+      || prior.content_type !== contentType || prior.revision !== revision);
+    return db.prepare(
+      `UPDATE videos SET title = ?, storage_uri = ?, suffix = ?, content_type = ?, revision = ?, size = ?,
+          duration = CASE WHEN ? THEN NULL ELSE duration END,
+          width = CASE WHEN ? THEN NULL ELSE width END, height = CASE WHEN ? THEN NULL ELSE height END,
+          storage_entry_id = COALESCE(?, storage_entry_id), missing = 0, updated_at = ?
+        WHERE id = ? AND source_id = ? AND revision = ? ${guard ? `AND ${guard}` : ""}`,
+    ).bind(pathTitle(file.path), file.uri, suffix, contentType, revision, file.size, changed, changed, changed,
+      file.entry?.id ?? null, now, prior.id, sourceId, prior.revision, ...guardBinds);
+  }
+  if (mode === "sync_only") return null;
+  return db.prepare(
+    `INSERT OR IGNORE INTO videos (id, provider, title, suffix, content_type, size, source_id, revision,
+                                  storage_entry_id, storage_uri, created_at, updated_at)
+     SELECT ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${guard ? `WHERE ${guard}` : ""}`,
+  ).bind(id(), pathTitle(file.path), suffix, contentType, file.size, sourceId, revision,
+    file.entry?.id ?? null, file.uri, now, now, ...guardBinds);
+}
+
+export async function prepareObjectVideoScan(
+  db: D1Database, sourceId: string, files: ObjectScannedVideo[], now: number, mode?: string | null,
+): Promise<D1PreparedStatement[]> {
+  if (files.length === 0) return [];
+  const selection = "SELECT id, size, suffix, content_type, revision, storage_uri, storage_entry_id FROM videos";
+  const entryIds = files.flatMap((file) => file.entry ? [file.entry.id] : []);
+  const byEntry = entryIds.length > 0
+    ? `UNION ${selection} WHERE source_id = ? AND storage_entry_id IN (SELECT value FROM json_each(?))`
+    : "";
+  const rows = await db.prepare(
+    `${selection} WHERE source_id = ? AND storage_uri IN (SELECT value FROM json_each(?)) ${byEntry}`,
+  ).bind(sourceId, JSON.stringify(files.map((file) => file.uri)),
+    ...(entryIds.length ? [sourceId, JSON.stringify(entryIds)] : [])).all<
+      ScannedVideoPrior & { storage_uri: string; storage_entry_id: string | null }
+    >();
+  const priorByUri = new Map(rows.results.map((prior) => [prior.storage_uri, prior]));
+  const priorByEntry = new Map(rows.results.map((prior) => [prior.storage_entry_id, prior]));
+  const statements: D1PreparedStatement[] = [];
+  for (const file of files) {
+    const prior = (file.entry ? priorByEntry.get(file.entry.id) : undefined) ?? priorByUri.get(file.uri);
+    const statement = scannedVideoStatement(db, sourceId, file, now, prior, mode);
+    if (statement) statements.push(statement);
+  }
+  return statements;
+}
+
+export async function syncScannedVideos(db: D1Database, sourceId: string, type: "webdav",
+  files: ScannedVideoFile[], complete = false, listingHadItems = files.length > 0, mode?: string | null,
+): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const source = await db.prepare("SELECT enabled FROM storage_sources WHERE id = ?").bind(sourceId).first<{ enabled: number }>();
   if (!source?.enabled) return;
@@ -363,52 +449,12 @@ export async function syncScannedVideos(db: D1Database, sourceId: string, type: 
   for (const file of files) {
     const suffix = file.path.split(".").pop()?.toLowerCase() || "";
     if (!isVideoSuffix(suffix)) continue;
-    let uri: string;
-    let entryId: string | null = null;
-    let actualPath = file.path;
-    if (type === "r2") {
-      const storage = await db.prepare(
-        `SELECT e.id AS entry_id, e.path, o.physical_key
-           FROM storage_entries e JOIN storage_objects o ON o.id = e.object_id
-          WHERE e.source_id = ? AND e.kind = 'file' AND (o.physical_key = ? OR o.legacy_key = ?)
-          LIMIT 1`,
-      ).bind(sourceId, file.path, file.path).first<{ entry_id: string; path: string; physical_key: string }>();
-      if (!storage) continue;
-      entryId = storage.entry_id;
-      actualPath = storage.path;
-      uri = `r2://${storage.physical_key}`;
-    } else {
-      uri = `${type}://${sourceId}/${file.path}`;
-    }
+    const uri = `${type}://${sourceId}/${file.path}`;
     seen.add(uri);
-    const prior = entryId
-      ? await db.prepare("SELECT id, size, suffix, content_type, revision FROM videos WHERE storage_entry_id = ?").bind(entryId)
-        .first<{ id: string; size: number | null; suffix: string | null; content_type: string | null; revision: string }>()
-      : await db.prepare("SELECT id, size, suffix, content_type, revision FROM videos WHERE source_id = ? AND storage_uri = ?")
-        .bind(sourceId, uri).first<{ id: string; size: number | null; suffix: string | null; content_type: string | null; revision: string }>();
-    if (prior) {
-      const resolvedType = resolvedVideoContentType(file.contentType, suffix);
-      const revision = `${file.etag || ""}:${file.lastModified || ""}:${file.size}:${suffix}`;
-      const metadataChanged = prior.size !== file.size || prior.suffix !== suffix
-        || prior.content_type !== resolvedType || prior.revision !== revision;
-      await db.prepare(
-        `UPDATE videos SET title = ?, storage_uri = ?, suffix = ?, content_type = ?, revision = ?,
-          size = ?, duration = CASE WHEN ? THEN NULL ELSE duration END,
-          width = CASE WHEN ? THEN NULL ELSE width END, height = CASE WHEN ? THEN NULL ELSE height END,
-          missing = 0, updated_at = ? WHERE id = ?`,
-      ).bind(pathTitle(actualPath), uri, suffix, resolvedType, revision, file.size, metadataChanged ? 1 : 0,
-        metadataChanged ? 1 : 0, metadataChanged ? 1 : 0, now, prior.id).run();
-      continue;
-    }
-    if (mode === "sync_only") continue;
-    const revision = `${file.etag || ""}:${file.lastModified || ""}:${file.size}:${suffix}`;
-    const result = await db.prepare(
-      `INSERT INTO videos (id, provider, title, suffix, content_type, size, source_id, revision,
-         storage_entry_id, storage_uri, created_at, updated_at)
-       VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id(), pathTitle(actualPath), suffix, resolvedVideoContentType(file.contentType, suffix), file.size,
-      sourceId, revision, entryId, uri, now, now).run();
-    void result;
+    const prior = await db.prepare(
+      "SELECT id, size, suffix, content_type, revision FROM videos WHERE source_id = ? AND storage_uri = ?",
+    ).bind(sourceId, uri).first<ScannedVideoPrior>();
+    await scannedVideoStatement(db, sourceId, { ...file, uri, suffix }, now, prior ?? undefined, mode)?.run();
   }
   if (complete && listingHadItems) {
     const rows = await db.prepare("SELECT id, storage_uri FROM videos WHERE source_id = ? AND provider = 'file' AND missing = 0")

@@ -153,6 +153,7 @@ function buildDb() {
       enabled INTEGER DEFAULT 1
     );
     CREATE TABLE storage_entries (
+      source_id TEXT NOT NULL DEFAULT 'r2-local',
       instance_id TEXT,
       kind TEXT NOT NULL,
       path TEXT NOT NULL

@@ -14,7 +14,7 @@ import { mcpPrincipal } from "../../mcp/context";
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { permissionMiddleware } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { createR2Adapter } from "../../adapters/r2";
@@ -28,7 +28,8 @@ import { copyR2Object } from "../../utils/r2ObjectCopy";
 import { isVideoSuffix, registerUploadedVideo, videoContentType } from "../../media/videos";
 import type { User } from "../../types/entities";
 
-export const filesRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+type FilesContext = { Bindings: Env; Variables: { user: User; r2PathWrite?: R2PathWriteLease } };
+export const filesRoutes = new Hono<FilesContext>();
 const MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
 
 // ── Global Files API Security Guard ──────────────────────────────────────
@@ -60,14 +61,29 @@ import {
   ensureR2Folder,
   findR2EntryByKey,
   findR2EntryByPath,
+  prepareR2FileEntry,
   registerR2Object,
   stableR2Uri,
 } from "../../utils/storageResolver";
 import { createStableObjectId, createStableObjectKey, splitEntryPath } from "../../utils/storageObjects";
 import { issueUploadMetadataCapability, verifyUploadMetadataCapability } from "../../utils/uploadMetadataCapability";
 import { acquireUploadPathLease, enqueueUploadMetadata, markUploadMetadataPending, releaseUploadMetadataLease, type UploadMetadataLease } from "../../utils/uploadMetadataQueue";
+import {
+  acquireR2PathWrite, listR2Trash, lockR2HardDelete, moveR2ToTrash, purgeR2Trash, r2TrashBlocksDirectRead,
+  releaseR2PathWrite, renewR2PathWrite, restoreR2Trash, TRASH_ID_PATTERN, unlockR2HardDelete, type R2PathWriteLease,
+} from "../../utils/storageTrash";
+import { R2_TRASH_SOURCE_ID } from "../../utils/storageTrashSchema";
 
-filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
+const releaseR2Path: MiddlewareHandler<FilesContext> = async (c, next) => {
+  try {
+    await next();
+  } finally {
+    const lease = c.get("r2PathWrite");
+    if (lease) await releaseR2PathWrite(c.env.DB, lease).catch(error => console.error("[files] could not release R2 path", error));
+  }
+};
+
+filesRoutes.post("/files/upload", permissionMiddleware("upload"), releaseR2Path, async (c) => {
   const env = c.env as Env;
   const name = c.req.query("name");
   const source = c.req.query("source") || "r2";
@@ -151,9 +167,16 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     const totalCap = await r2MaxStorageBytes(env);
     if (totalCap > 0) {
       const used = await demoR2TotalBytes(env.MUSIC_BUCKET);
-      const oldKey = source === "r2" ? (target as R2UploadTarget).previousKey : r2Key;
-      const oldSize = target.policy === "overwrite" && target.existed && oldKey
-        ? (await env.MUSIC_BUCKET.head(oldKey))?.size || 0
+      const previous = (target as R2UploadTarget).previousEntry;
+      const retained = previous?.physical_key && await db.prepare(
+        `SELECT 1 AS retained WHERE EXISTS (
+          SELECT 1 FROM storage_entries WHERE object_id = ?1 AND id != ?2
+        ) OR EXISTS (
+          SELECT 1 FROM song_instances WHERE (storage_object_id = ?1 OR storage_uri = ?3) AND id IS NOT ?4
+        )`,
+      ).bind(previous.object_id, previous.id, `r2://${previous.physical_key}`, isAudio ? previous.instance_id : null).first();
+      const oldSize = previous?.physical_key && !retained
+        ? (await env.MUSIC_BUCKET.head(previous.physical_key))?.size || 0
         : 0;
       const projected = Math.max(0, used - oldSize) + (sizeHeader || 0);
       if (projected > totalCap) {
@@ -167,7 +190,19 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
 
   const sourceId = webdav?.id ?? "r2-local";
   const storageUri = source === "webdav" ? `webdav://${sourceId}/${r2Key}` : stableR2Uri((target as R2UploadTarget).objectId, suffix);
-  const previousEntry = source === "r2" ? (target as R2UploadTarget).previousEntry : null;
+  const r2Target = source === "r2" ? target as R2UploadTarget : null;
+  const previousEntry = r2Target?.previousEntry ?? null;
+  let r2PathWrite: R2PathWriteLease | null = null;
+  if (r2Target && previousEntry) {
+    r2PathWrite = await acquireR2PathWrite(db, r2Target.logicalPath, previousEntry);
+    if (!r2PathWrite) return c.json(uploadConflict("r2", r2Target.logicalPath), 409);
+    c.set("r2PathWrite", r2PathWrite);
+  }
+  if (previousEntry?.instance_id && await db.prepare(
+    "SELECT id FROM storage_entries WHERE source_id = ? AND instance_id = ? LIMIT 1",
+  ).bind(R2_TRASH_SOURCE_ID, previousEntry.instance_id).first()) {
+    return c.json({ ok: false, error: "This audio instance is also referenced by the trash" }, 409);
+  }
   const existingAudio = isAudio
     ? previousEntry?.instance_id
       ? await db.prepare("SELECT id, master_id, storage_uri FROM song_instances WHERE id = ? AND source_type = 'original' LIMIT 1")
@@ -317,24 +352,36 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     }
   }
 
-  const r2Target = source === "r2" ? target as R2UploadTarget : null;
+  if (r2Target && r2PathWrite && !await renewR2PathWrite(db, r2PathWrite)) {
+    await env.MUSIC_BUCKET.delete(r2Key).catch(() => {});
+    if (uploadLease || orphanPathLease) await releaseUploadLock(false);
+    return c.json(uploadConflict("r2", r2Target.logicalPath), 409);
+  }
 
   // Non-audio uploads never enter the metadata or transcode queue.
   if (!isAudio) {
     let storageEntryId: string | null = null;
     if (r2Target) {
-      const registered = await registerR2Object(db, {
-        objectId: r2Target.objectId,
-        physicalKey: r2Key,
-        legacyKey: null,
-        logicalPath: r2Target.logicalPath,
-        suffix,
-        contentType,
-        size: sizeHeader || 0,
-      });
-      storageEntryId = registered.entryId;
-      await cleanupStorageObject(db, r2Target.previousEntry?.object_id || null);
-      if (r2Target.previousKey && r2Target.previousKey !== r2Key) await env.MUSIC_BUCKET.delete(r2Target.previousKey);
+      try {
+        const registered = await registerR2Object(db, {
+          objectId: r2Target.objectId,
+          physicalKey: r2Key,
+          legacyKey: null,
+          logicalPath: r2Target.logicalPath,
+          suffix,
+          contentType,
+          size: sizeHeader || 0,
+          createOnly: !previousEntry,
+        });
+        storageEntryId = registered.entryId;
+      } catch (error) {
+        if (await cleanupStorageObject(db, r2Target.objectId)) await env.MUSIC_BUCKET.delete(r2Key).catch(() => {});
+        if (!previousEntry && await findR2EntryByPath(db, r2Target.logicalPath)) {
+          return c.json(uploadConflict("r2", r2Target.logicalPath), 409);
+        }
+        throw error;
+      }
+      await releaseOverwrittenR2Object(env, r2Target);
     }
     if (isVideo) {
       try {
@@ -376,10 +423,7 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
           size: sizeHeader || 0,
           instanceId: existing.id,
         });
-        await cleanupStorageObject(db, (target as R2UploadTarget).previousEntry?.object_id || null);
-        if ((target as R2UploadTarget).previousKey && (target as R2UploadTarget).previousKey !== r2Key) {
-          await env.MUSIC_BUCKET.delete((target as R2UploadTarget).previousKey!);
-        }
+        if (r2Target) await releaseOverwrittenR2Object(env, r2Target);
       }
       if (uploadLease || orphanPathLease) {
         const released = await releaseUploadLock(!uploadLease);
@@ -390,6 +434,9 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
 
     const instanceId = `si-upload-${crypto.randomUUID().substring(0, 12)}`;
     const masterId = `sm-upload-${crypto.randomUUID().substring(0, 12)}`;
+    const newR2Entry = r2Target && !previousEntry ? await prepareR2FileEntry(db, {
+      objectId: r2Target.objectId, logicalPath: r2Target.logicalPath, instanceId, createOnly: true, now,
+    }) : null;
     await db.batch([
       db.prepare(
         `INSERT INTO storage_sources (id, type, name, base_url, root_path, region, mode, enabled)
@@ -403,8 +450,9 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
       ...(source === "r2" ? [prepareR2ObjectUpsert(db, target as R2UploadTarget, r2Key, suffix, contentType, sizeHeader || 0, now)] : []),
       db.prepare("INSERT INTO song_instances (id, master_id, source_id, source_type, storage_uri, storage_object_id, suffix, content_type, size, tag_scanned, created_at, updated_at) VALUES (?, ?, ?, 'original', ?, ?, ?, ?, ?, 0, ?, ?)")
         .bind(instanceId, masterId, sourceId, storageUri, source === "r2" ? (target as R2UploadTarget).objectId : null, suffix, contentType, sizeHeader || 0, now, now),
+      ...(newR2Entry ? [newR2Entry.statement] : []),
     ]);
-    if (source === "r2") {
+    if (source === "r2" && !newR2Entry) {
       await registerR2Object(db, {
         objectId: (target as R2UploadTarget).objectId,
         physicalKey: r2Key,
@@ -414,7 +462,7 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
         size: sizeHeader || 0,
         instanceId,
       });
-      await cleanupStorageObject(db, (target as R2UploadTarget).previousEntry?.object_id || null);
+      if (r2Target) await releaseOverwrittenR2Object(env, r2Target);
     }
     if (uploadLease || orphanPathLease) {
       const released = await releaseUploadLock(!uploadLease);
@@ -438,6 +486,9 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
       }
     }
     if (uploadLease || orphanPathLease) await releaseUploadLock(false);
+    if (r2Target && !previousEntry && await findR2EntryByPath(db, r2Target.logicalPath)) {
+      return c.json(uploadConflict("r2", r2Target.logicalPath), 409);
+    }
     return c.json({ ok: false, error: `DB insert failed: ${e instanceof Error ? e.message : String(e)}` }, 500);
   }
 });
@@ -852,11 +903,22 @@ async function cleanupOrphanMaster(db: D1Database, masterId: string) {
   }
 }
 
-async function cleanupStorageObject(db: D1Database, objectId: string | null): Promise<void> {
-  if (!objectId) return;
-  await db.prepare(
-    "DELETE FROM storage_objects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM storage_entries WHERE object_id = ?)",
-  ).bind(objectId, objectId).run();
+async function cleanupStorageObject(db: D1Database, objectId: string | null): Promise<boolean> {
+  if (!objectId) return false;
+  const result = await db.prepare(
+    `DELETE FROM storage_objects WHERE id = ?1
+       AND NOT EXISTS (SELECT 1 FROM storage_entries WHERE object_id = ?1)
+       AND NOT EXISTS (SELECT 1 FROM song_instances WHERE storage_object_id = ?1
+         OR storage_uri IN ('r2://' || storage_objects.physical_key, 'r2://' || storage_objects.legacy_key))`,
+  ).bind(objectId).run();
+  return result.meta.changes === 1;
+}
+
+async function releaseOverwrittenR2Object(env: Env, target: R2UploadTarget): Promise<void> {
+  if (target.previousKey && target.previousKey !== target.key
+    && await cleanupStorageObject(env.DB, target.previousEntry?.object_id || null)) {
+    await env.MUSIC_BUCKET.delete(target.previousKey);
+  }
 }
 
 function prepareR2ObjectUpsert(
@@ -890,6 +952,52 @@ function normalizeFolderPath(p: string | undefined): string | null {
   return path;
 }
 
+filesRoutes.get("/files/trash", permissionMiddleware("delete"), async (c) => {
+  const data = await listR2Trash(c.env.DB, c.req.query("cursor"));
+  return data ? c.json({ ok: true, ...data }) : c.json({ ok: false, error: "Invalid trash cursor" }, 400);
+});
+
+filesRoutes.post("/files/trash", permissionMiddleware("delete"), async (c) => {
+  const body = await c.req.json<{ path?: unknown; entryId?: unknown; key?: unknown }>().catch(() => null);
+  const path = typeof body?.path === "string" ? normalizeFolderPath(body.path) : null;
+  const entryId = typeof body?.entryId === "string" ? body.entryId : "";
+  const key = typeof body?.key === "string" ? body.key : "";
+  if (!path || !!entryId === !!key) {
+    return c.json({ ok: false, error: "A file key or a directory entry ID and its path are required" }, 400);
+  }
+  const id = await moveR2ToTrash(c.env.DB, path, entryId ? { entryId } : { key });
+  if (!id) return c.json({ ok: false, code: "trash_target_changed", error: "File or directory changed; refresh the listing and try again" }, 409);
+  return c.json({ ok: true, id });
+});
+
+filesRoutes.post("/files/trash/:id/restore", permissionMiddleware("delete"), async (c) => {
+  const id = c.req.param("id");
+  if (!TRASH_ID_PATTERN.test(id)) return c.json({ ok: false, error: "Invalid trash item" }, 400);
+  const result = await restoreR2Trash(c.env.DB, id);
+  if (result === "missing") return c.json({ ok: false, code: "trash_item_missing", error: "Trash item not found" }, 404);
+  if (result === "purging") return c.json({ ok: false, code: "trash_purge_started", error: "Permanent deletion has started" }, 409);
+  if (result === "conflict") {
+    return c.json({ ok: false, code: "trash_restore_conflict", error: "The original path conflicts with an existing file or folder" }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+filesRoutes.post("/files/trash/:id/purge", permissionMiddleware("delete"), async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ confirm?: unknown }>().catch(() => null);
+  if (!TRASH_ID_PATTERN.test(id) || body?.confirm !== true) {
+    return c.json({ ok: false, error: "Permanent deletion requires explicit confirmation" }, 400);
+  }
+  try {
+    const result = await purgeR2Trash(c.env, id);
+    if (result === "missing") return c.json({ ok: false, code: "trash_item_missing", error: "Trash item not found" }, 404);
+    return c.json({ ok: true, done: result === "done" });
+  } catch (error) {
+    console.error("[trash] permanent deletion could not finish", error);
+    return c.json({ ok: false, code: "trash_purge_failed", error: "Permanent deletion could not finish; retry from the trash" }, 502);
+  }
+});
+
 // POST /rest/files/delete body: { key: "objects/obj_....mp3", path: "Album/track.mp3" }
 filesRoutes.post("/files/delete", permissionMiddleware("delete"), async (c) => {
   const user = c.get("user");
@@ -917,12 +1025,15 @@ filesRoutes.post("/files/delete", permissionMiddleware("delete"), async (c) => {
   if (entry.object_id) {
     const refs = await db.prepare(
       `SELECT (SELECT COUNT(*) FROM storage_entries WHERE object_id = ?) AS entry_refs,
-              (SELECT COUNT(*) FROM song_instances WHERE storage_object_id = ?) AS instance_refs`,
-    ).bind(entry.object_id, entry.object_id).first<{ entry_refs: number; instance_refs: number }>();
+              (SELECT COUNT(*) FROM song_instances WHERE storage_object_id = ? OR storage_uri = ?) AS instance_refs`,
+    ).bind(entry.object_id, entry.object_id, `r2://${key}`).first<{ entry_refs: number; instance_refs: number }>();
     if (!refs) return c.json({ ok: false, error: "Unable to verify file references" }, 503);
     const retainedInstances = refs.instance_refs - (deletesInstance && inst?.storage_object_id === entry.object_id ? 1 : 0);
     deletesObject = refs.entry_refs <= 1 && retainedInstances <= 0;
     if (deletesObject) {
+      if (!await lockR2HardDelete(db, entry.object_id, [entry.id])) {
+        return c.json({ ok: false, error: "The file changed during deletion; refresh and try again" }, 409);
+      }
       try {
         await env.MUSIC_BUCKET.delete(key);
       } catch {
@@ -930,13 +1041,18 @@ filesRoutes.post("/files/delete", permissionMiddleware("delete"), async (c) => {
       }
     }
   }
-  await db.prepare("DELETE FROM storage_entries WHERE id = ?").bind(entry.id).run();
+  const removed = await db.prepare("DELETE FROM storage_entries WHERE id = ? AND source_id = 'r2-local'")
+    .bind(entry.id).run();
+  if (!removed.meta.changes) {
+    return c.json({ ok: false, error: "The file changed during deletion; refresh and try again" }, 409);
+  }
   if (entry.instance_id && deletesInstance) {
     await db.prepare("DELETE FROM song_instances WHERE id = ?").bind(entry.instance_id).run();
   }
   if (entry.object_id && deletesObject) {
     await db.prepare("DELETE FROM storage_objects WHERE id = ? AND physical_key = ?")
       .bind(entry.object_id, key).run();
+    await unlockR2HardDelete(db, entry.object_id);
   }
   if (inst && deletesInstance) {
     const remainingInstances = await db.prepare("SELECT COUNT(*) AS n FROM song_instances WHERE master_id = ?")
@@ -958,13 +1074,14 @@ filesRoutes.post("/files/deleteFolder", permissionMiddleware("delete"), async (c
   const db = env.DB;
   const folder = await findR2EntryByPath(db, path);
   if (!folder || folder.kind !== "folder") return c.json({ ok: false, error: "Folder not found" }, 404);
-  const escapedPrefix = `${path.replace(/[\\%_]/g, (ch) => `\\${ch}`)}/%`;
+  const prefix = `${path}/`;
+  const escapedPrefix = `${prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
   const rows = await db.prepare(
     `SELECT e.id, e.path, e.kind, e.object_id, e.instance_id, o.physical_key
        FROM storage_entries e
        LEFT JOIN storage_objects o ON o.id = e.object_id
-      WHERE e.source_id = ? AND (e.path = ? OR e.path LIKE ? ESCAPE '\\')`
-  ).bind(R2_SOURCE_ID, path, escapedPrefix).all<{ id: string; path: string; kind: "folder" | "file"; object_id: string | null; instance_id: string | null; physical_key: string | null }>();
+      WHERE e.source_id = ? AND (e.path = ? OR (e.path LIKE ? ESCAPE '\\' AND substr(e.path, 1, length(?)) = ?))`
+  ).bind(R2_SOURCE_ID, path, escapedPrefix, prefix, prefix).all<{ id: string; path: string; kind: "folder" | "file"; object_id: string | null; instance_id: string | null; physical_key: string | null }>();
   const instanceIds = new Set(rows.results.map((row) => row.instance_id).filter((id): id is string => !!id));
   const deletableInstances = new Set<string>();
   const masterByInstance = new Map<string, string>();
@@ -985,12 +1102,12 @@ filesRoutes.post("/files/deleteFolder", permissionMiddleware("delete"), async (c
   for (const objectId of objectIds) {
     const entryRefs = await db.prepare("SELECT COUNT(*) AS n FROM storage_entries WHERE object_id = ?")
       .bind(objectId).first<{ n: number }>();
-    const objectInstances = await db.prepare("SELECT id FROM song_instances WHERE storage_object_id = ?")
-      .bind(objectId).all<{ id: string }>();
+    const physicalKey = rows.results.find((row) => row.object_id === objectId)?.physical_key;
+    const objectInstances = await db.prepare("SELECT id FROM song_instances WHERE storage_object_id = ? OR storage_uri = ?")
+      .bind(objectId, physicalKey ? `r2://${physicalKey}` : null).all<{ id: string }>();
     const selectedEntries = rows.results.filter((row) => row.object_id === objectId).length;
     const allInstancesRemoved = objectInstances.results.every((row) => deletableInstances.has(row.id));
     if (entryRefs && entryRefs.n <= selectedEntries && allInstancesRemoved) {
-      const physicalKey = rows.results.find((row) => row.object_id === objectId)?.physical_key;
       if (physicalKey) deletableObjects.set(objectId, physicalKey);
     }
   }
@@ -1012,7 +1129,7 @@ filesRoutes.post("/files/deleteFolder", permissionMiddleware("delete"), async (c
   const removeObjectEntries = async (objectId: string) => {
     const objectRows = rows.results.filter((row) => row.object_id === objectId);
     for (const row of objectRows) {
-      await db.prepare("DELETE FROM storage_entries WHERE id = ?").bind(row.id).run();
+      await db.prepare("DELETE FROM storage_entries WHERE id = ? AND source_id = 'r2-local'").bind(row.id).run();
       removedEntries.add(row.id);
     }
     await cleanupInstances(objectRows.map((row) => row.instance_id).filter((id): id is string => !!id));
@@ -1026,6 +1143,10 @@ filesRoutes.post("/files/deleteFolder", permissionMiddleware("delete"), async (c
     }
   };
   for (const [objectId, physicalKey] of deletableObjects) {
+    const entryIds = rows.results.filter(row => row.object_id === objectId).map(row => row.id);
+    if (!await lockR2HardDelete(db, objectId, entryIds)) {
+      return c.json({ ok: false, partial: removedEntries.size > 0, deleted: removedEntries.size, error: "A file changed during deletion; refresh and try again" }, 409);
+    }
     try {
       await env.MUSIC_BUCKET.delete(physicalKey);
     } catch {
@@ -1039,18 +1160,19 @@ filesRoutes.post("/files/deleteFolder", permissionMiddleware("delete"), async (c
       }, 502);
     }
     await removeObjectEntries(objectId);
+    await unlockR2HardDelete(db, objectId);
   }
 
   const remainingFiles = rows.results.filter((row) => !removedEntries.has(row.id) && row.object_id);
   for (const row of remainingFiles) {
-    await db.prepare("DELETE FROM storage_entries WHERE id = ?").bind(row.id).run();
+    await db.prepare("DELETE FROM storage_entries WHERE id = ? AND source_id = 'r2-local'").bind(row.id).run();
     removedEntries.add(row.id);
   }
   await cleanupInstances(remainingFiles.map((row) => row.instance_id).filter((id): id is string => !!id));
   const folders = rows.results.filter((row) => !removedEntries.has(row.id))
     .sort((a, b) => b.path.length - a.path.length);
   for (const row of folders) {
-    await db.prepare("DELETE FROM storage_entries WHERE id = ?").bind(row.id).run();
+    await db.prepare("DELETE FROM storage_entries WHERE id = ? AND source_id = 'r2-local'").bind(row.id).run();
     removedEntries.add(row.id);
   }
   return c.json({ ok: true, deleted: removedEntries.size });
@@ -1152,14 +1274,21 @@ filesRoutes.post("/files/copy", permissionMiddleware("upload"), async (c) => {
   const objectId = createStableObjectId(`${logicalDest}:${crypto.randomUUID()}`);
   const destKey = createStableObjectKey(objectId, sourceObject.suffix);
   if (!await copyR2Object(env, key, destKey)) return c.json({ ok: false, error: "Source not found" }, 404);
-  await registerR2Object(env.DB, {
-    objectId,
-    physicalKey: destKey,
-    logicalPath: logicalDest,
-    suffix: sourceObject.suffix,
-    contentType: sourceObject.content_type,
-    size: sourceObject.size,
-  });
+  try {
+    await registerR2Object(env.DB, {
+      objectId,
+      physicalKey: destKey,
+      logicalPath: logicalDest,
+      suffix: sourceObject.suffix,
+      contentType: sourceObject.content_type,
+      size: sourceObject.size,
+      createOnly: true,
+    });
+  } catch (error) {
+    if (await cleanupStorageObject(env.DB, objectId)) await env.MUSIC_BUCKET.delete(destKey).catch(() => {});
+    if (await findR2EntryByPath(env.DB, logicalDest)) return c.json({ ok: false, error: "Destination already exists" }, 409);
+    throw error;
+  }
   return c.json({ ok: true });
 });
 
@@ -1190,7 +1319,7 @@ filesRoutes.post("/files/copy", permissionMiddleware("upload"), async (c) => {
 // copy of the original file, not a transcode).
 //
 // Response: { ok: true, destUri, instanceId? } or { ok: false, error: "..." }
-filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), async (c) => {
+filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), releaseR2Path, async (c) => {
   const env = c.env as Env;
   const body = await c.req.json<{
     srcUri?: string;
@@ -1218,6 +1347,9 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), async (c) =
   let srcStream: { body: ReadableStream<Uint8Array> | null; statusCode: number; contentType: string };
   switch (srcScheme) {
     case "r2":
+      if (await r2TrashBlocksDirectRead(env.DB, srcUri.slice(colonIdx + 3))) {
+        return c.json({ ok: false, error: "Source file not found" }, 404);
+      }
       srcStream = await createR2Adapter(env.MUSIC_BUCKET).stream(srcUri);
       break;
     case "webdav":
@@ -1288,6 +1420,17 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), async (c) =
     }
   }
 
+  let r2PathWrite: R2PathWriteLease | null = null;
+  if (r2Destination) {
+    const previous = await findR2EntryByPath(env.DB, r2Destination.logicalPath);
+    if (previous?.kind === "folder") return c.json({ ok: false, error: "Destination is a folder" }, 409);
+    if (previous) {
+      r2PathWrite = await acquireR2PathWrite(env.DB, r2Destination.logicalPath, previous);
+      if (!r2PathWrite) return c.json({ ok: false, error: "The destination changed or is being written" }, 409);
+      c.set("r2PathWrite", r2PathWrite);
+    }
+  }
+
   // ── 3. Write bytes ───────────────────────────────────────────────────────
   try {
     await destPut(destUri, srcStream.body as ReadableStream<Uint8Array>, srcStream.contentType);
@@ -1303,6 +1446,10 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), async (c) =
   // pointing at the new R2 copy so /rest/stream can select it immediately.
   let instanceId: string | undefined;
   if (r2Destination) {
+    if (r2PathWrite && !await renewR2PathWrite(env.DB, r2PathWrite)) {
+      await env.MUSIC_BUCKET.delete(r2Destination.key).catch(() => {});
+      return c.json({ ok: false, error: "The destination changed during the copy" }, 409);
+    }
     try {
       if (registerInstance) {
         const rand = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
@@ -1350,8 +1497,13 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), async (c) =
         contentType: sourceRow?.content_type || registerInstance?.contentType || null,
         size: sourceRow?.size ?? registerInstance?.size ?? null,
         instanceId: instanceId || null,
+        createOnly: !r2PathWrite,
       });
     } catch (e) {
+      if (!r2PathWrite && await findR2EntryByPath(env.DB, r2Destination.logicalPath)) {
+        if (await cleanupStorageObject(env.DB, r2Destination.objectId)) await env.MUSIC_BUCKET.delete(r2Destination.key).catch(() => {});
+        return c.json({ ok: false, error: "Destination already exists" }, 409);
+      }
       console.error(`[crossCopy] instance registration failed:`, e);
       instanceId = undefined;
     }

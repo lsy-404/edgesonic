@@ -70,7 +70,7 @@ function isQualityFolder(name: string): boolean {
 
 export async function sourceFolderLogicalPath(db: D1Database, instanceId: string): Promise<string | null> {
   const entries = (await db.prepare(
-    "SELECT path FROM storage_entries WHERE instance_id = ? AND kind = 'file' LIMIT 2",
+    "SELECT path FROM storage_entries WHERE instance_id = ? AND kind = 'file' AND source_id != 'r2-trash' LIMIT 2",
   ).bind(instanceId).all<{ path: string }>()).results;
   return entries.length === 1 ? entries[0].path : null;
 }

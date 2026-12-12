@@ -95,6 +95,7 @@ export async function listS3Objects(
   config: S3Config,
   continuationToken?: string,
   maxKeys = 1000,
+  signal?: AbortSignal,
 ): Promise<{ objects: S3Object[]; nextToken: string | null }> {
   const endpoint = config.endpoint.replace(/\/+$/, "");
   // Normalise prefix: strip leading slash, always end with "/" so listing
@@ -124,15 +125,31 @@ export async function listS3Objects(
       "x-amz-content-sha256": contentSha256,
       Host: url.host,
     },
+    signal,
   });
 
   if (!resp.ok) {
-    throw new Error(`S3 ListObjectsV2 ${resp.status}: ${await resp.text()}`);
+    await resp.body?.cancel();
+    throw new Error(`S3 ListObjectsV2 returned HTTP ${resp.status}`);
   }
 
   const xml = await resp.text();
+  const truncation = extractXmlTag(xml, "IsTruncated")?.toLowerCase();
+  const truncated = truncation === "true" || truncation === "1";
+  const finished = truncation === "false" || truncation === "0";
+  const token = extractXmlTag(xml, "NextContinuationToken");
+  if (!/<ListBucketResult\b[^>]*>[\s\S]*<\/ListBucketResult>\s*$/.test(xml)
+      || (!truncated && !finished) || truncated !== Boolean(token)) {
+    throw new Error("S3 ListObjectsV2 returned an invalid page");
+  }
   const objects = parseListObjects(xml);
-  const nextToken = extractXmlTag(xml, "NextContinuationToken") ?? null;
+  const keyCount = extractXmlTag(xml, "KeyCount");
+  if ((keyCount !== undefined && Number(keyCount) !== objects.length)
+      || objects.some((object) => !object.key || !Number.isFinite(object.size))) {
+    throw new Error("S3 ListObjectsV2 returned invalid objects");
+  }
+  const nextToken = token?.replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") ?? null;
 
   return { objects, nextToken };
 }

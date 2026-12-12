@@ -242,7 +242,8 @@ async function sourceSnapshotMatches(env: Env, payload: LosslessPayload): Promis
             o.size, o.etag, o.physical_key, o.suffix AS object_suffix
        FROM song_instances si
        JOIN storage_objects o ON o.id = si.storage_object_id
-      WHERE si.id = ?`,
+      WHERE si.id = ?
+        AND NOT EXISTS (SELECT 1 FROM storage_entries WHERE instance_id = si.id AND source_id = 'r2-trash')`,
   ).bind(payload.instanceId).first<{
     storage_uri: string; storage_object_id: string; suffix: string; source_type: string;
     missing: number; size: number; etag: string; physical_key: string; object_suffix: string;
@@ -338,6 +339,7 @@ async function switchCatalogToFlac(
               updated_at = unixepoch()
         WHERE id = ? AND source_type = 'original' AND missing = 0
           AND storage_uri = ? AND storage_object_id = ? AND lower(suffix) = 'wav'
+          AND NOT EXISTS (SELECT 1 FROM storage_entries WHERE instance_id = song_instances.id AND source_id = 'r2-trash')
           AND EXISTS (SELECT 1 FROM storage_objects WHERE id = ? AND physical_key = ?
             AND size = ? AND etag = ? AND suffix = 'flac')
           AND EXISTS (SELECT 1 FROM storage_objects WHERE id = ? AND physical_key = ?

@@ -51,8 +51,8 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
     if (!data.song) throw new McpOperationError("Song not found", 404);
     return data;
   }, true);
-  tool("list_missing_metadata", "mcp:read", ["browse"], "List tracks missing any selected catalog fields. Lyrics and song or album artwork are checked against indexed data. Collect all pages before editing.", page.extend({ fields: z.array(z.enum(["title", "artist", "album", "lyrics", "cover"])).min(1).max(5).optional() }), a => listMissingMetadata(env.DB, a), true);
-  tool("list_duplicate_candidates", "mcp:read", ["browse"], "List suspected duplicate recordings grouped by catalog diagnostics. Review versions before merging or deleting.", page, a => listDuplicateCandidates(env.DB, a), true);
+  tool("list_missing_metadata", "mcp:read", ["browse"], "List tracks missing any selected catalog fields. Lyrics and artwork use indexed data. On status 503 with details.ready=false, repeat the same page to advance indexing. Collect all pages before editing.", page.extend({ fields: z.array(z.enum(["title", "artist", "album", "lyrics", "cover"])).min(1).max(5).optional() }), a => listMissingMetadata(env.DB, a), true);
+  tool("list_duplicate_candidates", "mcp:read", ["browse"], "List suspected duplicate recordings grouped by catalog diagnostics. On status 503 with details.ready=false, repeat the same page to advance indexing. On 409, restart at offset 0. Review versions before merging or deleting.", page, a => listDuplicateCandidates(env.DB, a), true);
   tool("download_file", "mcp:read", ["download"], "Get an authenticated download URL for a song or instance ID. GET it with the same bearer token. Use download_local_file on the local bridge.", z.object({ id }).strict(), async a => createDownload(origin, a.id), true);
   tool("transcode_file", "mcp:write", ["download", "manage_sources"], "Prepare a POST URL for an indexed song ID. POST with the same bearer token to stream converted audio or receive a queued job. Does not replace the original.", z.object({ id, profile: profileId }).strict(), async a => createDownload(origin, a.id, a.profile));
   tool("get_album", "mcp:read", ["browse"], "Read an album and its tracks.", z.object({ id }).strict(), a => api("GET", `/rest/getAlbum?id=${encodeURIComponent(a.id)}`), true);
@@ -89,12 +89,16 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
   tool("finish_upload", "mcp:upload", ["upload"], "Read the stored upload result. A queued metadata status does not mean parsing is complete; submit local parsed tags or explicitly write retrieved fields.", z.object({ uploadId: id }).strict(), a => finishUpload(env, principal, a.uploadId));
   tool("submit_upload_metadata", "mcp:upload", ["upload"], "Apply parsed tags to this completed upload; does not rewrite the audio file.", z.object({ uploadId: id, tags: tags.extend({ duration: z.number().nonnegative().optional(), bitrate: z.number().nonnegative().optional(), sampleRate: z.number().nonnegative().optional(), channels: z.number().int().nonnegative().optional(), bitDepth: z.number().int().nonnegative().optional(), container: z.string().max(100).optional(), codec: z.string().max(100).optional() }) }).strict(), a => submitUploadMetadata(env, principal, a.uploadId, a.tags));
   if (principal.user.level >= 2) {
-    tool("delete_file", "mcp:delete", ["delete"], "Permanently delete one R2 logical file and unreferenced data. Requires separately granted deletion access.", z.object({ path }).strict(), async a => {
+    tool("delete_file", "mcp:delete", ["delete"], "Move one R2 file to the trash. Restore or permanently delete from the web app. Requires separately granted deletion access.", z.object({ path }).strict(), async a => {
       const entry = await findR2EntryByPath(env.DB, a.path);
       if (!entry || entry.kind !== "file" || !entry.physical_key) throw new McpOperationError("File not found", 404);
-      return api("POST", "/storage/files/delete", { path: a.path, key: entry.physical_key });
+      return api("POST", "/storage/files/trash", { path: entry.path, key: entry.physical_key });
     }, false, true);
-    tool("delete_folder", "mcp:delete", ["delete"], "Permanently delete an R2 logical subtree. Requires separately granted deletion access; inspect partial failures.", z.object({ path }).strict(), a => api("POST", "/storage/files/deleteFolder", a), false, true);
+    tool("delete_folder", "mcp:delete", ["delete"], "Move an R2 folder and its contents to the trash. Restore or permanently delete from the web app. Requires separately granted deletion access.", z.object({ path }).strict(), async a => {
+      const entry = await findR2EntryByPath(env.DB, a.path);
+      if (!entry || entry.kind !== "folder") throw new McpOperationError("Folder not found", 404);
+      return api("POST", "/storage/files/trash", { path: entry.path, entryId: entry.id });
+    }, false, true);
   }
   return server;
 }

@@ -115,21 +115,29 @@ export async function locateAudioSegment(read: RangeReader, suffix: string, size
 export async function fingerprintR2Object(bucket: R2Bucket, key: string, suffix: string): Promise<string | null> {
   const head = await bucket.head(key);
   if (!head) return null;
+  const get = async (offset: number, length: number) => {
+    const object = await bucket.get(key, { range: { offset, length }, onlyIf: { etagMatches: head.etag } });
+    if (!object || !("body" in object)) throw new Error("Object changed while reading");
+    return object;
+  };
   const read: RangeReader = async (offset, length) => {
     if (length <= 0) return new Uint8Array(0);
-    const object = await bucket.get(key, { range: { offset, length } });
-    if (!object) throw new Error("Object disappeared while reading");
-    return new Uint8Array(await object.arrayBuffer());
+    return new Uint8Array(await (await get(offset, length)).arrayBuffer());
   };
   const segment = await locateAudioSegment(read, suffix, head.size);
   if (!segment) return null;
-  if ("md5" in segment) return `v1:${segment.kind}:${segment.md5}:${head.size}`;
-
-  const object = await bucket.get(key, { range: { offset: segment.start, length: segment.end - segment.start } });
-  if (!object) return null;
-  const digest = new crypto.DigestStream("MD5");
-  await object.body.pipeTo(digest);
-  return `v1:${segment.kind}:${hex(new Uint8Array(await digest.digest))}:${head.size}`;
+  let md5: string;
+  if ("md5" in segment) {
+    md5 = segment.md5;
+  } else {
+    const object = await get(segment.start, segment.end - segment.start);
+    const digest = new crypto.DigestStream("MD5");
+    await object.body.pipeTo(digest);
+    md5 = hex(new Uint8Array(await digest.digest));
+  }
+  const current = await bucket.head(key);
+  if (!current || current.version !== head.version) throw new Error("Object changed while reading");
+  return `v1:${segment.kind}:${md5}:${head.size}`;
 }
 
 export interface ParsedFingerprint {

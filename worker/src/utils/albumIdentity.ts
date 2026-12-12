@@ -67,7 +67,7 @@ export async function sourceFolderAlbumId(
   suffix: string,
 ): Promise<string | null> {
   const entries = (await db.prepare(
-    "SELECT source_id, parent_id FROM storage_entries WHERE instance_id = ? AND kind = 'file' LIMIT 2",
+    "SELECT source_id, parent_id FROM storage_entries WHERE instance_id = ? AND kind = 'file' AND source_id != 'r2-trash' LIMIT 2",
   ).bind(instanceId).all<{ source_id: string; parent_id: string | null }>()).results;
   if (entries.length !== 1) return null;
 
@@ -96,7 +96,7 @@ export async function sourceFolderAlbumIdForScan(
   if (!currentAlbumId || !currentAlbumName) return null;
   if (isGenericAlbumName(currentAlbumName) || isCodecVariantOf(currentAlbumName, albumName) || isGenericAlbumName(albumName)) {
     const entries = (await db.prepare(
-      "SELECT source_id, parent_id FROM storage_entries WHERE instance_id = ? AND kind = 'file' LIMIT 2",
+      "SELECT source_id, parent_id FROM storage_entries WHERE instance_id = ? AND kind = 'file' AND source_id != 'r2-trash' LIMIT 2",
     ).bind(instanceId).all<{ source_id: string; parent_id: string | null }>()).results;
     if (entries.length !== 1) return null;
     const entry = entries[0];

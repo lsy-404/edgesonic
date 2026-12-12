@@ -19,6 +19,9 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { permissionMiddleware, subsonicError } from "../../auth";
 import { subsonicOK } from "../../utils/xml";
+import { hasPermission } from "../../utils/permissions";
+import { offlineOwnerId } from "../../utils/offlineOwner";
+import type { User } from "../../types/entities";
 import { createQueries } from "../../db/queries";
 import { parseStorageUri } from "../../adapters/index";
 import type { StreamResult } from "../../adapters/index";
@@ -39,6 +42,19 @@ const downloadHandler = async (c: Context): Promise<Response> => {
   }
 
   const env = c.env as Env;
+  const offlineOwner = c.req.header("X-EdgeSonic-Offline-Owner");
+  if (offlineOwner !== undefined) {
+    const user = c.get("user") as User | undefined;
+    const sessionId = c.get("sessionId") as string | undefined;
+    if (!user || user.level < 1 || !sessionId || !offlineOwner
+        || !(await hasPermission(env, user, "stream"))
+        || offlineOwner !== await offlineOwnerId(env.DB, user.username, sessionId)) {
+      return c.text(subsonicError(50, "Offline download access denied"), 403, {
+        "Content-Type": "application/xml; charset=UTF-8",
+        "Cache-Control": "no-store",
+      });
+    }
+  }
   const queries = createQueries(env.DB);
   // Callers pass a song_masters id; resolve it to its top instance the way
   // streamHandler does. A raw 'si-' instance id is still accepted.
@@ -46,7 +62,7 @@ const downloadHandler = async (c: Context): Promise<Response> => {
     ? await queries.getSongInstance(id)
     : (await queries.getSongInstances(id))[0] ?? null;
 
-  if (!instance) {
+  if (!instance || instance.missing === 1) {
     return c.text(subsonicError(70, "File not found"), 404, {
       "Content-Type": "application/xml; charset=UTF-8",
     });
@@ -113,9 +129,10 @@ const downloadHandler = async (c: Context): Promise<Response> => {
   if (result.contentRange) headers.set("Content-Range", result.contentRange);
 
   const etag = instanceEtag(instance);
-  applyPrivateCache(headers, AUDIO_MAX_AGE_SEC, etag);
+  if (offlineOwner === undefined) applyPrivateCache(headers, AUDIO_MAX_AGE_SEC, etag);
+  else headers.set("Cache-Control", "no-store");
   // Only a full response may 304 here; a range request needs its own bytes.
-  if (result.statusCode === 200 && etagMatches(c, etag)) {
+  if (offlineOwner === undefined && result.statusCode === 200 && etagMatches(c, etag)) {
     // 304 must not carry body-descriptor headers (Content-Length / Content-Range
     // / Content-Type). Browsers reject or hang on a 304 advertising bytes that
     // never arrive. Rebuild a clean header set with only validators + cache.
@@ -147,7 +164,7 @@ const downloadMultipleHandler = async (c: Context): Promise<Response> => {
     const instance = id.startsWith("si-")
       ? await queries.getSongInstance(id)
       : (await queries.getSongInstances(id))[0] ?? null;
-    if (instance) {
+    if (instance && instance.missing !== 1) {
       const master = await queries.getSongMaster(instance.master_id);
       items.push({
         id: instance.id,

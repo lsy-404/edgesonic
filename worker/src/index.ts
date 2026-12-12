@@ -24,6 +24,7 @@ import { crossOriginIsolationMiddleware } from "./middleware/cross_origin_isolat
 import { apiRateLimitMiddleware } from "./middleware/rate_limit";
 import { refreshAllChannels } from "./utils/podcastSync";
 import { maybeRunScheduledScan } from "./utils/scheduledScan";
+import { requestObjectScanWork } from "./utils/objectScan";
 import { reclaimStaleWork } from "./utils/workReclaim";
 import { recoverPendingMetadataApplies } from "./endpoints/edgesonic/work";
 import { maybeRunAutomaticMetadataRetrieval, recoverPendingRetrievalApplies } from "./endpoints/edgesonic/workMetadataRetrieval";
@@ -182,6 +183,9 @@ export default {
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (controller.cron === "*/3 * * * *") {
+      ctx.waitUntil(requestObjectScanWork(env).catch((error) => {
+        console.error("scheduled scan could not resume object scans:", error);
+      }));
       ctx.waitUntil(
         maybeRunAutomaticMetadataRetrieval(env).catch((e) => {
           console.error("scheduled maybeRunAutomaticMetadataRetrieval failed:", e);

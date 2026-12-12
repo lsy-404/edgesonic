@@ -39,6 +39,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { createQueries } from "../../db/queries";
+import { VISIBLE_SONGS } from "../../db/visibility";
 import { fetchExternalLyric, fetchExternalLyricRich } from "../../utils/lyricfetch";
 import { fetchLrcSidecar, fetchSidecarRich } from "../../utils/lrcSidecar";
 import {
@@ -252,7 +253,7 @@ const getLyricsHandler = async (c: Context): Promise<Response> => {
       row = await db
         .prepare(
           `SELECT sm.id, sm.lyrics, ar.name AS artist_name, sm.title AS title
-             FROM song_masters sm
+             FROM ${VISIBLE_SONGS} sm
              LEFT JOIN artists ar ON ar.id = sm.artist_id
             WHERE LOWER(sm.title) = LOWER(?)
               AND LOWER(IFNULL(ar.name, '')) = LOWER(?)
@@ -264,7 +265,7 @@ const getLyricsHandler = async (c: Context): Promise<Response> => {
       row = await db
         .prepare(
           `SELECT sm.id, sm.lyrics, ar.name AS artist_name, sm.title AS title
-             FROM song_masters sm
+             FROM ${VISIBLE_SONGS} sm
              LEFT JOIN artists ar ON ar.id = sm.artist_id
             WHERE LOWER(sm.title) = LOWER(?)
             LIMIT 1`,

@@ -96,8 +96,9 @@ function setupSchema(sqlite: DatabaseSync): void {
       username TEXT PRIMARY KEY,
       level INTEGER DEFAULT 1
     );
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT);
+    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT, year INTEGER);
     CREATE TABLE song_artists (
       song_id TEXT NOT NULL,
       artist_id TEXT NOT NULL,
@@ -224,8 +225,8 @@ async function main() {
       description: "my mix",
       expiresAt: null,
       tracks: [
-        { title: "First Track", artist: "Alice", durationSeconds: 100 },
-        { title: "Second Track", artist: null, durationSeconds: 225 },
+        { position: 0, title: "First Track", artist: "Alice", durationSeconds: 100 },
+        { position: 1, title: "Second Track", artist: null, durationSeconds: 225 },
       ],
     });
     assert(html.startsWith("<!doctype html>"), "doctype present");
@@ -250,7 +251,7 @@ async function main() {
       shareId: "id1",
       description: '<img onerror="x" src=y>',
       expiresAt: 1_700_000_000,
-      tracks: [{ title: '<b>bold</b>', artist: '<i>it</i>', durationSeconds: null }],
+      tracks: [{ position: 0, title: '<b>bold</b>', artist: '<i>it</i>', durationSeconds: null }],
     });
     assert(!html.includes('<img onerror'), "no raw img tag");
     assert(html.includes("&lt;img"), "img escaped");
@@ -267,7 +268,7 @@ async function main() {
       shareId: "id2",
       description: null,
       expiresAt: null,
-      tracks: [{ title: "Hello World", artist: null, durationSeconds: 10 }],
+      tracks: [{ position: 0, title: "Hello World", artist: null, durationSeconds: 10 }],
     });
     assert(html.includes("<h1>分享</h1>"), "h1 is the uniform 分享 label (single track)");
     assert(html.includes("<title>EdgeSonic · 分享</title>"), "head title is uniform (single track)");
@@ -286,9 +287,9 @@ async function main() {
       description: null,
       expiresAt: null,
       tracks: [
-        { title: "Hello World", artist: null, album: "Greatest Hits", durationSeconds: 10 },
-        { title: "B", artist: null, album: "Greatest Hits", durationSeconds: 10 },
-        { title: "C", artist: null, album: "Greatest Hits", durationSeconds: 10 },
+        { position: 0, title: "Hello World", artist: null, album: "Greatest Hits", durationSeconds: 10 },
+        { position: 1, title: "B", artist: null, album: "Greatest Hits", durationSeconds: 10 },
+        { position: 2, title: "C", artist: null, album: "Greatest Hits", durationSeconds: 10 },
       ],
     });
     assert(html.includes("<h1>分享</h1>"), "h1 is the uniform 分享 label (multi track)");
@@ -305,8 +306,8 @@ async function main() {
       description: "mix",
       expiresAt: null,
       tracks: [
-        { title: "Track A", artist: "Alice", album: "Album One", durationSeconds: 10 },
-        { title: "Track B", artist: "Bob", album: "Album Two", durationSeconds: 10 },
+        { position: 0, title: "Track A", artist: "Alice", album: "Album One", durationSeconds: 10 },
+        { position: 1, title: "Track B", artist: "Bob", album: "Album Two", durationSeconds: 10 },
       ],
     });
     assert(html.includes("Album One"), "first track shows its album");

@@ -26,6 +26,7 @@
 // Run: pnpm exec tsx test/internal/scheduled_scan.test.ts
 
 import { maybeRunScheduledScan } from "../../worker/src/utils/scheduledScan";
+import { createDb, makeD1 } from "../helpers/albumListeningDb";
 
 let failures = 0;
 function assert(cond: boolean, msg: string) {
@@ -46,88 +47,39 @@ interface SourceRow {
 }
 
 // ---------------------------------------------------------------------------
-// D1 mock — now also handles kv_store queries (cron:last_scan_ts)
-// ---------------------------------------------------------------------------
+// The fixture exposes live reads so existing assertions can inspect committed rows.
 function makeDb(
-  featureStrings: Record<string, string>,
-  sources: SourceRow[],
-  // Pre-seed kv_store (e.g. { "cron:last_scan_ts": "1234567890" })
-  kvStoreInit: Record<string, string> = {},
+  featureStrings: Record<string, string>, sources: SourceRow[], kvStoreInit: Record<string, string> = {},
 ) {
-  const jobs: Array<{ id: string; source_id: string; started_at: number }> = [];
-  const kvStore = new Map<string, string>(Object.entries(kvStoreInit));
-
-  function makeStmt(sql: string, binds: unknown[] = []): unknown {
-    const trimmed = sql.trim().replace(/\s+/g, " ");
-    return {
-      bind(...args: unknown[]) { return makeStmt(sql, args); },
-      async run() {
-        if (trimmed.startsWith("INSERT INTO scan_jobs")) {
-          jobs.push({
-            id: binds[0] as string,
-            source_id: binds[1] as string,
-            started_at: binds[2] as number,
-          });
-          return { success: true };
-        }
-        if (trimmed.startsWith("UPDATE scan_jobs SET")) {
-          return { success: true };
-        }
-        // kv_store UPSERT (from scheduledScan.ts)
-        if (trimmed.startsWith("INSERT INTO kv_store")) {
-          kvStore.set(binds[0] as string, binds[1] as string);
-          return { success: true };
-        }
-        return { success: true };
-      },
-      async first<T = unknown>() {
-        if (trimmed.startsWith("SELECT value FROM feature_strings")) {
-          const key = binds[0] as string;
-          const v = featureStrings[key];
-          return (v !== undefined ? { value: v } : null) as unknown as T;
-        }
-        // kv_store GET
-        if (trimmed.startsWith("SELECT value FROM kv_store WHERE key")) {
-          const key = binds[0] as string;
-          const v = kvStore.get(key);
-          return (v !== undefined ? { value: v } : null) as unknown as T;
-        }
-        return null as unknown as T;
-      },
-      async all<T = unknown>() {
-        if (trimmed.startsWith("SELECT key, value FROM feature_strings")) {
-          return {
-            results: Object.entries(featureStrings).map(
-              ([key, value]) => ({ key, value }),
-            ) as unknown as T[],
-          };
-        }
-        // storage_sources queries — one per type, matched on the WHERE
-        // clause (all three SELECTs share a "SELECT id, ... FROM
-        // storage_sources" shape, so the type filter is what disambiguates
-        // them, mirroring scheduledScan.ts's three separate queries).
-        if (trimmed.includes("FROM storage_sources") && trimmed.includes("type = 'webdav'")) {
-          return { results: sources.filter((s) => (s.type ?? "webdav") === "webdav") as unknown as T[] };
-        }
-        if (trimmed.includes("FROM storage_sources") && trimmed.includes("type = 's3'")) {
-          return { results: sources.filter((s) => s.type === "s3") as unknown as T[] };
-        }
-        if (trimmed.includes("FROM storage_sources") && trimmed.includes("type = 'r2'")) {
-          return { results: sources.filter((s) => s.type === "r2") as unknown as T[] };
-        }
-        // existing-instance query inside asyncScanSource
-        if (trimmed.startsWith("SELECT id, storage_uri, source_etag")) {
-          return { results: [] as unknown as T[] };
-        }
-        return { results: [] as unknown as T[] };
-      },
-    };
+  const sqlite = createDb();
+  const feature = sqlite.prepare(
+    "INSERT INTO feature_strings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  );
+  for (const [key, value] of Object.entries(featureStrings)) feature.run(key, value);
+  const source = sqlite.prepare(
+    "INSERT INTO storage_sources (id, type, base_url, username, password, root_path, mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  );
+  for (const row of sources) {
+    source.run(row.id, row.type ?? "webdav", row.base_url, row.username, row.password,
+      row.root_path ?? "", row.mode ?? "library");
   }
-  return {
-    db: { prepare(sql: string) { return makeStmt(sql); }, async batch() { return []; } },
-    jobs,
-    kvStore,
+  const kv = sqlite.prepare("INSERT INTO kv_store (key, value) VALUES (?, ?)");
+  for (const [key, value] of Object.entries(kvStoreInit)) kv.run(key, value);
+
+  const scanJobs = sqlite.prepare("SELECT id, source_id, started_at FROM scan_jobs ORDER BY rowid");
+  const kvValue = sqlite.prepare("SELECT value FROM kv_store WHERE key = ?");
+  const jobs = {
+    get length() { return scanJobs.all().length; },
+    get 0() { return scanJobs.get() as { source_id: string } | undefined; },
+    some(predicate: (job: { source_id: string }) => boolean) {
+      return (scanJobs.all() as { source_id: string }[]).some(predicate);
+    },
   };
+  const kvStore = {
+    get(key: string) { return kvValue.get(key)?.value as string | undefined; },
+    has(key: string) { return kvValue.get(key) !== undefined; },
+  };
+  return { db: makeD1(sqlite), jobs, kvStore };
 }
 
 // Stub fetch — every PROPFIND returns an empty multistatus so asyncScanSource

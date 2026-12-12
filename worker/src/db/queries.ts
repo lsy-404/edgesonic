@@ -15,6 +15,7 @@
 
 import type { Artist, Album, AlbumDisplayGroup, AlbumDisplayGroupMember, SongMaster, SongInstance, Annotation, User, Playlist, Bookmark, PlayQueue, TranscodeJob, InternetRadioStation, PodcastChannel, PodcastEpisode, Share } from "../types/entities";
 import { advanceLyricsSearchIndex, lyricsSearchGrams, normalizeLyricsSearchQuery } from "../utils/lyricsSearch";
+import { TRASHED_SONGS, VISIBLE_ALBUMS, VISIBLE_ARTISTS, VISIBLE_SONGS } from "./visibility";
 
 export interface SongNames {
   artist_name: string | null;
@@ -43,6 +44,7 @@ export type SongSearchRow = Pick<
   "id" | "album_id" | "artist_id" | "title" | "track" | "disc" | "duration" | "genre" | "created_at"
 > & SongNames & SongPhysical;
 
+
 const SONG_ROW_COLS = `sm.*,
        COALESCE((SELECT group_concat(name, ', ') FROM (
          SELECT sar.name FROM song_artists sa
@@ -56,9 +58,9 @@ const SONG_ROW_COLS = `sm.*,
        si.bit_rate AS inst_bit_rate, si.size AS inst_size,
        si.duration AS inst_duration, si.storage_uri AS inst_storage_uri,
        (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
-        WHERE instance_id = si.id AND kind = 'file') AS inst_logical_path`;
+        WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS inst_logical_path`;
 
-const SONG_SEARCH_ROW_COLS = `sm.id, sm.album_id, sm.artist_id, sm.title, sm.track, sm.disc,
+export const SONG_SEARCH_ROW_COLS = `sm.id, sm.album_id, sm.artist_id, sm.title, sm.track, sm.disc,
        sm.duration, sm.genre, sm.created_at,
        COALESCE((SELECT group_concat(name, ', ') FROM (
          SELECT sar.name FROM song_artists sa
@@ -72,9 +74,9 @@ const SONG_SEARCH_ROW_COLS = `sm.id, sm.album_id, sm.artist_id, sm.title, sm.tra
        si.bit_rate AS inst_bit_rate, si.size AS inst_size,
        si.duration AS inst_duration, si.storage_uri AS inst_storage_uri,
        (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
-        WHERE instance_id = si.id AND kind = 'file') AS inst_logical_path`;
+        WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS inst_logical_path`;
 
-const SONG_ROW_JOINS = `LEFT JOIN artists ar ON ar.id = sm.artist_id
+export const SONG_ROW_JOINS = `LEFT JOIN artists ar ON ar.id = sm.artist_id
        LEFT JOIN artists aar ON aar.id = sm.album_artist_id
        LEFT JOIN albums al ON al.id = sm.album_id
        LEFT JOIN song_instances si ON si.id = (
@@ -106,7 +108,7 @@ export function createQueries(db: D1Database) {
   return {
     // Artists
     async getArtists(): Promise<Artist[]> {
-      const result = await db.prepare("SELECT * FROM artists ORDER BY sort_name ASC NULLS LAST, name ASC").all<Artist>();
+      const result = await db.prepare(`SELECT * FROM ${VISIBLE_ARTISTS} ORDER BY sort_name ASC NULLS LAST, name ASC`).all<Artist>();
       return result.results;
     },
 
@@ -125,12 +127,12 @@ export function createQueries(db: D1Database) {
     },
 
     async getArtist(id: string): Promise<Artist | null> {
-      return db.prepare("SELECT * FROM artists WHERE id = ?").bind(id).first<Artist>();
+      return db.prepare(`SELECT * FROM ${VISIBLE_ARTISTS} WHERE id = ?`).bind(id).first<Artist>();
     },
 
     // Albums
     async getAlbum(id: string): Promise<Album | null> {
-      return db.prepare("SELECT * FROM albums WHERE id = ?").bind(id).first<Album>();
+      return db.prepare(`SELECT * FROM ${VISIBLE_ALBUMS} WHERE id = ?`).bind(id).first<Album>();
     },
 
     async listAlbumDisplayGroups(): Promise<AlbumDisplayGroup[]> {
@@ -139,7 +141,7 @@ export function createQueries(db: D1Database) {
                 COUNT(*) OVER (PARTITION BY g.id) AS member_count
          FROM album_display_groups g
          JOIN album_display_group_members m ON m.group_id = g.id
-         JOIN albums a ON a.id = m.album_id
+         JOIN ${VISIBLE_ALBUMS} a ON a.id = m.album_id
          ORDER BY COALESCE(g.sort_name, g.display_name) ASC, m.sort_order ASC, a.id ASC`
       ).all<{
         id: string;
@@ -176,7 +178,7 @@ export function createQueries(db: D1Database) {
         `SELECT g.id, g.display_name
          FROM album_display_groups g
          JOIN album_display_group_members m ON m.group_id = g.id
-         JOIN albums a ON a.id = m.album_id
+         JOIN ${VISIBLE_ALBUMS} a ON a.id = m.album_id
          WHERE g.id = ?
          GROUP BY g.id
          HAVING COUNT(*) >= 2`
@@ -186,13 +188,13 @@ export function createQueries(db: D1Database) {
       const members = await db.prepare(
         `SELECT a.id, a.name, a.year, a.cover_r2_key, a.song_count, a.created_at,
                 (SELECT ar.name
-                 FROM song_masters sm
+                 FROM ${VISIBLE_SONGS} sm
                  LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
                  WHERE sm.album_id = a.id
                  ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
                  LIMIT 1) AS artist_name
          FROM album_display_group_members m
-         JOIN albums a ON a.id = m.album_id
+         JOIN ${VISIBLE_ALBUMS} a ON a.id = m.album_id
          WHERE m.group_id = ?
          ORDER BY m.sort_order ASC, a.id ASC`
       ).bind(id).all<AlbumDisplayGroupMember>();
@@ -202,8 +204,9 @@ export function createQueries(db: D1Database) {
     async getAlbumsByArtist(artistId: string): Promise<Array<Album & { artist_name: string | null; artist_id: string | null }>> {
       const masters = await db.prepare(
         `SELECT DISTINCT sm.album_id FROM song_masters sm
-         WHERE sm.artist_id = ? OR sm.album_artist_id = ?
-            OR EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = sm.id AND sa.artist_id = ?)`
+         WHERE (sm.artist_id = ? OR sm.album_artist_id = ?
+            OR EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = sm.id AND sa.artist_id = ?))
+           AND sm.id NOT IN (${TRASHED_SONGS})`
       ).bind(artistId, artistId, artistId).all<{ album_id: string }>();
 
       if (masters.results.length === 0) return [];
@@ -218,16 +221,16 @@ export function createQueries(db: D1Database) {
         const placeholders = batch.map(() => "?").join(",");
         const result = await db.prepare(
           `SELECT al.*,
-             (SELECT ar.name FROM song_masters sm
+             (SELECT ar.name FROM ${VISIBLE_SONGS} sm
               LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
               WHERE sm.album_id = al.id
               ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
               LIMIT 1) AS artist_name,
-             (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM song_masters sm
+             (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM ${VISIBLE_SONGS} sm
               WHERE sm.album_id = al.id
               ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
               LIMIT 1) AS artist_id
-           FROM albums al WHERE al.id IN (${placeholders})`
+           FROM ${VISIBLE_ALBUMS} al WHERE al.id IN (${placeholders})`
         ).bind(...batch).all<Album & { artist_name: string | null; artist_id: string | null }>();
         rows.push(...result.results);
       }
@@ -327,7 +330,7 @@ export function createQueries(db: D1Database) {
       const genre = opts.genre;
       if (genre) {
         where.push(
-          "(a.genre = ? OR EXISTS (SELECT 1 FROM song_masters sm2 WHERE sm2.album_id = a.id AND sm2.genre = ?))"
+          `(a.genre = ? OR EXISTS (SELECT 1 FROM ${VISIBLE_SONGS} sm2 WHERE sm2.album_id = a.id AND sm2.genre = ?))`
         );
         binds.push(genre, genre);
       } else if (type === "byGenre") {
@@ -341,7 +344,7 @@ export function createQueries(db: D1Database) {
       if (folder && folder !== "default" && folder !== "0") {
         where.push(
           `EXISTS (
-            SELECT 1 FROM song_masters sm3
+            SELECT 1 FROM ${VISIBLE_SONGS} sm3
             JOIN song_instances si3 ON si3.master_id = sm3.id
             WHERE sm3.album_id = a.id AND si3.source_id = ?
           )`
@@ -365,15 +368,15 @@ export function createQueries(db: D1Database) {
       const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
       const needsListening = type === "frequent" || type === "recent";
       const listeningCte = needsListening ? `
-        WITH listening AS (
+        listening AS (
           SELECT sm.album_id,
                  SUM(COALESCE(an.play_count, 0)) AS play_count,
                  MAX(an.play_date) AS play_date
           FROM annotations an
-          JOIN song_masters sm ON sm.id = an.item_id
+          JOIN ${VISIBLE_SONGS} sm ON sm.id = an.item_id
           WHERE an.item_type = 'song'
           GROUP BY sm.album_id
-        )` : "";
+        ),` : "";
       const listeningJoin = needsListening ? "LEFT JOIN listening ON listening.album_id = a.id" : "";
       const listeningStats = needsListening
         ? "COALESCE(listening.play_count, 0) AS play_count, listening.play_date AS play_date"
@@ -382,50 +385,46 @@ export function createQueries(db: D1Database) {
            (SELECT MAX(an.play_date) FROM annotations an
             WHERE an.item_id = a.id AND an.item_type = 'album') AS play_date`;
 
+      const rating = `COALESCE((SELECT AVG(an.rating) FROM annotations an
+        WHERE an.item_id = a.id AND an.item_type = 'album' AND an.rating IS NOT NULL), 0) AS avg_rating`;
+      const starred = `(SELECT MAX(an.starred_at) FROM annotations an
+        WHERE an.item_id = a.id AND an.item_type = 'album' AND an.starred = 1) AS starred_at`;
+      const firstSong = `SELECT sm.id FROM ${VISIBLE_SONGS} sm WHERE sm.album_id = a.id
+        ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id LIMIT 1`;
+      const artistOrder = type === "alphabeticalByArtist";
+      // Sort the lightweight album page before looking up its preferred files and credits.
       const sql = `
-        ${listeningCte}
-        SELECT a.*,
-          (SELECT ar.name FROM song_masters sm
-           LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
-           WHERE sm.album_id = a.id
-           ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
-           LIMIT 1) AS artist_name,
-          (SELECT ar.sort_name FROM song_masters sm
-           LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
-           WHERE sm.album_id = a.id
-           ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
-           LIMIT 1) AS artist_sort,
-          (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM song_masters sm
-           WHERE sm.album_id = a.id
-           ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
-           LIMIT 1) AS artist_id,
-          (SELECT si.storage_uri FROM song_masters sm
-           JOIN song_instances si ON si.master_id = sm.id AND si.missing = 0
-           WHERE sm.album_id = a.id
-           ORDER BY CASE WHEN si.storage_uri LIKE 'r2://%' THEN 0 ELSE 1 END ASC,
-                    si.bit_rate DESC, si.id ASC
-           LIMIT 1) AS storage_uri,
-          (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(se.path) END
-           FROM song_masters sm JOIN song_instances si ON si.master_id = sm.id AND si.missing = 0
-           JOIN storage_entries se ON se.instance_id = si.id AND se.kind = 'file'
-           WHERE sm.album_id = a.id
-             AND si.id = (SELECT si2.id FROM song_masters sm2
-                          JOIN song_instances si2 ON si2.master_id = sm2.id AND si2.missing = 0
-                          WHERE sm2.album_id = a.id
-                          ORDER BY CASE WHEN si2.storage_uri LIKE 'r2://%' THEN 0 ELSE 1 END ASC,
-                                   si2.bit_rate DESC, si2.id ASC LIMIT 1)) AS logical_path,
-          COALESCE((SELECT AVG(an.rating) FROM annotations an
-                    WHERE an.item_id = a.id AND an.item_type = 'album' AND an.rating IS NOT NULL), 0) AS avg_rating,
-          ${listeningStats},
-          (SELECT MAX(an.starred_at) FROM annotations an
-            WHERE an.item_id = a.id AND an.item_type = 'album' AND an.starred = 1) AS starred_at
-        FROM albums a
-        ${listeningJoin}
-        ${whereSql}
-        ORDER BY ${order}
-        LIMIT ? OFFSET ?
+        WITH ${listeningCte} page AS MATERIALIZED (
+          SELECT a.*${needsListening ? ", " + listeningStats : ""}
+            ${type === "highest" ? ", " + rating : ""}
+            ${type === "starred" ? ", " + starred : ""}
+            ${artistOrder ? `, (SELECT ar.sort_name FROM song_masters s
+              LEFT JOIN artists ar ON ar.id = COALESCE(s.album_artist_id, s.artist_id)
+              WHERE s.id = (${firstSong})) AS artist_sort` : ""}
+          FROM ${VISIBLE_ALBUMS} a
+          ${listeningJoin}
+          ${whereSql}
+          ORDER BY ${order}, a.id
+          LIMIT ? OFFSET ?
+        )
+        SELECT a.*, ar.name AS artist_name, COALESCE(lead.album_artist_id, lead.artist_id) AS artist_id,
+          ${artistOrder ? "" : "ar.sort_name AS artist_sort,"}
+          ${needsListening ? "" : listeningStats + ","}
+          ${type === "highest" ? "" : rating + ","}
+          ${type === "starred" ? "" : starred + ","}
+          preferred.storage_uri AS storage_uri,
+          (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(se.path) END FROM storage_entries se
+            WHERE se.instance_id = preferred.id AND se.kind = 'file' AND se.source_id <> 'r2-trash') AS logical_path
+        FROM page a
+        LEFT JOIN song_masters lead ON lead.id = (${firstSong})
+        LEFT JOIN artists ar ON ar.id = COALESCE(lead.album_artist_id, lead.artist_id)
+        LEFT JOIN song_instances preferred ON preferred.id = (
+          SELECT si.id FROM song_masters sm JOIN song_instances si ON si.master_id = sm.id AND si.missing = 0
+          WHERE sm.album_id = a.id
+          ORDER BY CASE WHEN si.storage_uri LIKE 'r2://%' THEN 0 ELSE 1 END ASC,
+                   si.bit_rate DESC, si.id ASC LIMIT 1)
+        ORDER BY ${order}, a.id
       `;
-
       const result = await db.prepare(sql)
         .bind(...binds, size, offset)
         .all<Album & { artist_name: string | null; artist_id: string | null; storage_uri: string | null; logical_path: string | null }>();
@@ -443,7 +442,7 @@ export function createQueries(db: D1Database) {
     async getGenres(): Promise<Array<{ genre: string; songCount: number; albumCount: number }>> {
       const result = await db.prepare(
         `SELECT genre, COUNT(*) AS songCount, COUNT(DISTINCT album_id) AS albumCount
-         FROM song_masters WHERE genre IS NOT NULL AND genre != '' GROUP BY genre ORDER BY genre ASC`
+         FROM ${VISIBLE_SONGS} WHERE genre IS NOT NULL AND genre != '' GROUP BY genre ORDER BY genre ASC`
       ).all<{ genre: string; songCount: number; albumCount: number }>();
       return result.results;
     },
@@ -451,7 +450,7 @@ export function createQueries(db: D1Database) {
     // other song listing (it fed bare rows to mapSong before).
     async getSongsByGenre(genre: string, count: number, offset: number): Promise<SongRow[]> {
       const result = await db.prepare(
-        `SELECT ${SONG_ROW_COLS} FROM song_masters sm ${SONG_ROW_JOINS}
+        `SELECT ${SONG_ROW_COLS} FROM ${VISIBLE_SONGS} sm ${SONG_ROW_JOINS}
          WHERE sm.genre = ? ORDER BY sm.sort_title ASC LIMIT ? OFFSET ?`
       ).bind(genre, count, offset).all<SongRow>();
       return result.results;
@@ -461,14 +460,14 @@ export function createQueries(db: D1Database) {
     // spec-required Child.artist / Child.album text fields everywhere.
     async getSongMaster(id: string): Promise<SongRow | null> {
       return db.prepare(
-        `SELECT ${SONG_ROW_COLS} FROM song_masters sm ${SONG_ROW_JOINS}
+        `SELECT ${SONG_ROW_COLS} FROM ${VISIBLE_SONGS} sm ${SONG_ROW_JOINS}
          WHERE sm.id = ?`
       ).bind(id).first<SongRow>();
     },
 
     async getSongMastersByAlbum(albumId: string): Promise<SongRow[]> {
       const result = await db.prepare(
-        `SELECT ${SONG_ROW_COLS} FROM song_masters sm ${SONG_ROW_JOINS}
+        `SELECT ${SONG_ROW_COLS} FROM ${VISIBLE_SONGS} sm ${SONG_ROW_JOINS}
          WHERE sm.album_id = ? ORDER BY sm.disc ASC, sm.track ASC`
       ).bind(albumId).all<SongRow>();
       return result.results;
@@ -486,7 +485,7 @@ export function createQueries(db: D1Database) {
         const batch = uniq.slice(i, i + BATCH);
         const placeholders = batch.map(() => "?").join(",");
         const result = await db.prepare(
-          `SELECT ${SONG_ROW_COLS} FROM song_masters sm ${SONG_ROW_JOINS}
+          `SELECT ${SONG_ROW_COLS} FROM ${VISIBLE_SONGS} sm ${SONG_ROW_JOINS}
            WHERE sm.id IN (${placeholders})`
         ).bind(...batch).all<SongRow>();
         rows.push(...result.results);
@@ -504,7 +503,7 @@ export function createQueries(db: D1Database) {
         // format/maxBitRate overrides.
         `SELECT si.*,
                 (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
-                 WHERE instance_id = si.id AND kind = 'file') AS logical_path
+                 WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS logical_path
          FROM song_instances si
          WHERE master_id = ? AND missing = 0
          ORDER BY
@@ -560,6 +559,7 @@ export function createQueries(db: D1Database) {
             JOIN song_masters sm ON sm.id = matches.song_id
             WHERE instr(document.body, ?) > 0 AND sm.title LIKE ?
               AND NOT EXISTS (SELECT 1 FROM lyrics_search_dirty dirty WHERE dirty.song_id = sm.id)
+              AND sm.id NOT IN (${TRASHED_SONGS})
             ORDER BY ${songOrder}, sm.id ASC LIMIT ? OFFSET ?
           )
           SELECT ${SONG_SEARCH_ROW_COLS} FROM page
@@ -573,22 +573,22 @@ export function createQueries(db: D1Database) {
         (opts.artistCount ?? 20) === 0
           ? Promise.resolve({ results: [] as Artist[] })
           : db.prepare(
-            "SELECT * FROM artists WHERE name LIKE ? ORDER BY sort_name ASC LIMIT ? OFFSET ?"
+            `SELECT * FROM ${VISIBLE_ARTISTS} WHERE name LIKE ? ORDER BY sort_name ASC LIMIT ? OFFSET ?`
           ).bind(like, opts.artistCount ?? 20, opts.artistOffset ?? 0).all<Artist>(),
         (opts.albumCount ?? 20) === 0
           ? Promise.resolve({ results: [] as Array<Album & { artist_name: string | null; artist_id: string | null }> })
           : db.prepare(
             `SELECT al.*,
-               (SELECT ar.name FROM song_masters sm
+               (SELECT ar.name FROM ${VISIBLE_SONGS} sm
                 LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
                 WHERE sm.album_id = al.id
                 ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
                 LIMIT 1) AS artist_name,
-               (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM song_masters sm
+               (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM ${VISIBLE_SONGS} sm
                 WHERE sm.album_id = al.id
                 ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
                 LIMIT 1) AS artist_id
-             FROM albums al
+             FROM ${VISIBLE_ALBUMS} al
              WHERE al.name LIKE ? ORDER BY al.sort_name ASC LIMIT ? OFFSET ?`
           ).bind(like, opts.albumCount ?? 20, opts.albumOffset ?? 0).all<Album & { artist_name: string | null; artist_id: string | null }>(),
         (opts.songCount ?? 20) === 0
@@ -596,7 +596,7 @@ export function createQueries(db: D1Database) {
           : db.prepare(
             `WITH page AS MATERIALIZED (
                SELECT sm.id FROM song_masters sm
-               WHERE sm.title LIKE ?
+               WHERE sm.title LIKE ? AND sm.id NOT IN (${TRASHED_SONGS})
                ORDER BY ${songOrder}, sm.id ${songIdOrder}
                LIMIT ? OFFSET ?
              )
@@ -695,20 +695,22 @@ export function createQueries(db: D1Database) {
     },
 
     // Increment play_count + write play_date. Always treats item as 'song'.
-    async scrobbleSong(userId: string, songId: string, playDateSec: number): Promise<void> {
+    async scrobbleSong(userId: string, songId: string | Array<{ id: string; time: number }>, playDateSec?: number): Promise<void> {
+      const submissions = typeof songId === "string" ? [{ id: songId, time: playDateSec }] : songId;
       await db.prepare(
         `INSERT INTO annotations (user_id, item_id, item_type, play_count, play_date, starred)
-         VALUES (?, ?, 'song', 1, ?, 0)
+         SELECT ?, json_extract(value, '$.id'), 'song', 1, json_extract(value, '$.time'), 0
+         FROM json_each(?) WHERE true
          ON CONFLICT(user_id, item_id, item_type) DO UPDATE SET
            play_count = COALESCE(annotations.play_count, 0) + 1,
            play_date = excluded.play_date`
-      ).bind(userId, songId, playDateSec).run();
+      ).bind(userId, JSON.stringify(submissions)).run();
     },
 
     // getStarred / getStarred2 — three queries (artist / album / song) joined to entity tables.
     async getStarredArtists(userId: string): Promise<Artist[]> {
       const result = await db.prepare(
-        `SELECT ar.* FROM artists ar
+        `SELECT ar.* FROM ${VISIBLE_ARTISTS} ar
          JOIN annotations an ON an.item_id = ar.id AND an.item_type = 'artist'
          WHERE an.user_id = ? AND an.starred = 1
          ORDER BY an.starred_at DESC`
@@ -721,16 +723,16 @@ export function createQueries(db: D1Database) {
     ): Promise<Array<Album & { artist_name: string | null; artist_id: string | null }>> {
       const result = await db.prepare(
         `SELECT al.*,
-           (SELECT ar.name FROM song_masters sm
+           (SELECT ar.name FROM ${VISIBLE_SONGS} sm
             LEFT JOIN artists ar ON ar.id = COALESCE(sm.album_artist_id, sm.artist_id)
             WHERE sm.album_id = al.id
             ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
             LIMIT 1) AS artist_name,
-           (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM song_masters sm
+           (SELECT COALESCE(sm.album_artist_id, sm.artist_id) FROM ${VISIBLE_SONGS} sm
             WHERE sm.album_id = al.id
             ORDER BY sm.disc IS NULL, sm.disc, sm.track IS NULL, sm.track, sm.id
             LIMIT 1) AS artist_id
-         FROM albums al
+         FROM ${VISIBLE_ALBUMS} al
          JOIN annotations an ON an.item_id = al.id AND an.item_type = 'album'
          WHERE an.user_id = ? AND an.starred = 1
          ORDER BY an.starred_at DESC`
@@ -741,7 +743,7 @@ export function createQueries(db: D1Database) {
     async getStarredSongs(userId: string): Promise<SongRow[]> {
       const result = await db.prepare(
         `SELECT ${SONG_ROW_COLS}
-         FROM song_masters sm
+         FROM ${VISIBLE_SONGS} sm
          JOIN annotations an ON an.item_id = sm.id AND an.item_type = 'song'
          ${SONG_ROW_JOINS}
          WHERE an.user_id = ? AND an.starred = 1
@@ -775,7 +777,7 @@ export function createQueries(db: D1Database) {
       const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
       binds.push(opts.size);
       const result = await db.prepare(
-        `SELECT ${SONG_ROW_COLS} FROM song_masters sm ${SONG_ROW_JOINS}
+        `SELECT ${SONG_ROW_COLS} FROM ${VISIBLE_SONGS} sm ${SONG_ROW_JOINS}
          ${whereSql}
          ORDER BY RANDOM() LIMIT ?`
       ).bind(...binds).all<SongRow>();
@@ -805,7 +807,7 @@ export function createQueries(db: D1Database) {
            LIMIT 1)
          LEFT JOIN annotations an
            ON an.item_id = sm.id AND an.item_type = 'song'
-         WHERE LOWER(ar.name) = LOWER(?) OR ar.name LIKE ?
+         WHERE (LOWER(ar.name) = LOWER(?) OR ar.name LIKE ?) AND sm.id NOT IN (${TRASHED_SONGS})
          GROUP BY sm.id
          ORDER BY total_plays DESC, sm.created_at DESC
          LIMIT ?`
@@ -822,13 +824,25 @@ export function createQueries(db: D1Database) {
     // Playlists
     async getPlaylistsForUser(username: string): Promise<Playlist[]> {
       const result = await db.prepare(
-        "SELECT * FROM playlists WHERE owner = ? OR public = 1 ORDER BY updated_at DESC"
+        `WITH hidden AS MATERIALIZED (${TRASHED_SONGS})
+         SELECT p.id, p.name, p.owner, p.public, p.cover_r2_key, p.comment, p.created_at, p.updated_at,
+                COUNT(sm.id) AS song_count, COALESCE(SUM(sm.duration), 0) AS duration
+         FROM playlists p LEFT JOIN playlist_songs ps ON ps.playlist_id = p.id
+         LEFT JOIN song_masters sm ON sm.id = ps.song_master_id AND sm.id NOT IN (SELECT master_id FROM hidden)
+         WHERE p.owner = ? OR p.public = 1 GROUP BY p.id ORDER BY p.updated_at DESC`
       ).bind(username).all<Playlist>();
       return result.results;
     },
 
     async getPlaylistById(id: string): Promise<Playlist | null> {
-      return db.prepare("SELECT * FROM playlists WHERE id = ?").bind(id).first<Playlist>();
+      return db.prepare(
+        `WITH hidden AS MATERIALIZED (${TRASHED_SONGS})
+         SELECT p.id, p.name, p.owner, p.public, p.cover_r2_key, p.comment, p.created_at, p.updated_at,
+                COUNT(sm.id) AS song_count, COALESCE(SUM(sm.duration), 0) AS duration
+         FROM playlists p LEFT JOIN playlist_songs ps ON ps.playlist_id = p.id
+         LEFT JOIN song_masters sm ON sm.id = ps.song_master_id AND sm.id NOT IN (SELECT master_id FROM hidden)
+         WHERE p.id = ? GROUP BY p.id`
+      ).bind(id).first<Playlist>();
     },
 
     // Physical instance columns included so playlist entries carry the
@@ -836,7 +850,7 @@ export function createQueries(db: D1Database) {
     async getPlaylistSongs(playlistId: string): Promise<SongRow[]> {
       const result = await db.prepare(
         `SELECT ${SONG_ROW_COLS} FROM playlist_songs ps
-         JOIN song_masters sm ON sm.id = ps.song_master_id
+         JOIN ${VISIBLE_SONGS} sm ON sm.id = ps.song_master_id
          ${SONG_ROW_JOINS}
          WHERE ps.playlist_id = ? ORDER BY ps.position ASC`
       ).bind(playlistId).all<SongRow>();
@@ -853,34 +867,88 @@ export function createQueries(db: D1Database) {
           "INSERT INTO playlists (id, name, owner, public, song_count, duration, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         ).bind(opts.id, opts.name, opts.owner, opts.isPublic ? 1 : 0, totals.count, totals.duration, now, now),
       ];
-      songIds.forEach((sid, i) => {
-        stmts.push(
-          db.prepare(
-            "INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at) VALUES (?, ?, ?, ?)"
-          ).bind(opts.id, sid, i, now)
-        );
-      });
+      if (songIds.length) stmts.push(playlistSongsInsert(db, opts.id, songIds, now));
+      // A repeated track contributes once for each position, while the ID lookup counts it once.
+      if (totals.count !== songIds.length) stmts.push(playlistStatsUpdate(db, opts.id, now));
       await db.batch(stmts);
     },
 
     async replacePlaylistSongs(playlistId: string, songIds: string[]): Promise<void> {
       const now = Math.floor(Date.now() / 1000);
-      const totals = await computePlaylistTotals(db, songIds);
       const stmts: D1PreparedStatement[] = [
         db.prepare("DELETE FROM playlist_songs WHERE playlist_id = ?").bind(playlistId),
       ];
-      songIds.forEach((sid, i) => {
-        stmts.push(
-          db.prepare(
-            "INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at) VALUES (?, ?, ?, ?)"
-          ).bind(playlistId, sid, i, now)
-        );
-      });
-      stmts.push(
-        db.prepare("UPDATE playlists SET song_count = ?, duration = ?, updated_at = ? WHERE id = ?")
-          .bind(totals.count, totals.duration, now, playlistId)
-      );
+      if (songIds.length) stmts.push(playlistSongsInsert(db, playlistId, songIds, now));
+      stmts.push(playlistStatsUpdate(db, playlistId, now));
       await db.batch(stmts);
+    },
+
+    async mergeSyncedPlaylistSongs(playlistId: string, songIds: string[]): Promise<void> {
+      const now = Math.floor(Date.now() / 1000);
+      const input = playlistJsonInput(songIds, 2);
+      const nowParam = `?${2 + input.binds.length}`;
+      const ctes = `hidden AS MATERIALIZED (${TRASHED_SONGS}),
+        input AS MATERIALIZED (${input.sql}),
+        incoming AS MATERIALIZED (
+          SELECT value AS id, ROW_NUMBER() OVER (ORDER BY idx) - 1 AS idx,
+            ROW_NUMBER() OVER (PARTITION BY value ORDER BY idx) - 1 AS occurrence
+          FROM input WHERE value NOT IN (SELECT master_id FROM hidden)
+        ),
+        visible AS MATERIALIZED (
+          SELECT position, song_master_id, added_at,
+            ROW_NUMBER() OVER (ORDER BY position) - 1 AS idx,
+            ROW_NUMBER() OVER (PARTITION BY song_master_id ORDER BY position) - 1 AS occurrence
+          FROM playlist_songs WHERE playlist_id = ?1 AND song_master_id NOT IN (SELECT master_id FROM hidden)
+        )`;
+      await db.batch([
+        db.prepare(`WITH ${ctes}
+          UPDATE playlist_songs SET
+            song_master_id = (SELECT i.id FROM incoming i JOIN visible slot ON slot.idx = i.idx WHERE slot.position = playlist_songs.position),
+            added_at = COALESCE((SELECT previous.added_at FROM visible slot JOIN incoming i ON i.idx = slot.idx
+              JOIN visible previous ON previous.song_master_id = i.id AND previous.occurrence = i.occurrence
+              WHERE slot.position = playlist_songs.position), ${nowParam})
+          WHERE playlist_id = ?1 AND position IN (SELECT position FROM visible WHERE idx < (SELECT COUNT(*) FROM incoming))`)
+          .bind(playlistId, ...input.binds, now),
+        db.prepare(`WITH ${ctes} DELETE FROM playlist_songs WHERE playlist_id = ?1 AND position IN
+          (SELECT position FROM visible WHERE idx >= (SELECT COUNT(*) FROM incoming))`).bind(playlistId, ...input.binds),
+        db.prepare(`WITH ${ctes}, tail AS MATERIALIZED (
+          SELECT COALESCE(MAX(position), -1) + 1 AS base FROM playlist_songs WHERE playlist_id = ?1
+        ) INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at)
+          SELECT ?1, incoming.id, tail.base + incoming.idx - (SELECT COUNT(*) FROM visible), ${nowParam}
+          FROM incoming CROSS JOIN tail WHERE incoming.idx >= (SELECT COUNT(*) FROM visible)`)
+          .bind(playlistId, ...input.binds, now),
+        playlistStatsUpdate(db, playlistId, now),
+      ]);
+    },
+
+    async swapVisiblePlaylistSongs(playlistId: string, owner: string, from: number, to: number, expectedIds: string[]): Promise<boolean> {
+      const input = playlistJsonInput(expectedIds, 5);
+      const ownerParam = `?${5 + input.binds.length}`;
+      const sql = `WITH hidden AS MATERIALIZED (${TRASHED_SONGS}), input AS MATERIALIZED (${input.sql}),
+        visible AS MATERIALIZED (
+          SELECT ps.position, ps.song_master_id, ps.added_at,
+                 ROW_NUMBER() OVER (ORDER BY ps.position) - 1 AS idx
+          FROM playlist_songs ps WHERE ps.playlist_id = ?1
+            AND ps.song_master_id NOT IN (SELECT master_id FROM hidden)
+        ), pair AS MATERIALIZED (SELECT * FROM visible WHERE idx IN (?2, ?3))
+        UPDATE playlist_songs SET
+          song_master_id = CASE WHEN position = (SELECT position FROM pair WHERE idx = ?2)
+            THEN (SELECT song_master_id FROM pair WHERE idx = ?3)
+            ELSE (SELECT song_master_id FROM pair WHERE idx = ?2) END,
+          added_at = CASE WHEN position = (SELECT position FROM pair WHERE idx = ?2)
+            THEN (SELECT added_at FROM pair WHERE idx = ?3)
+            ELSE (SELECT added_at FROM pair WHERE idx = ?2) END
+        WHERE playlist_id = ?1 AND position IN (SELECT position FROM pair)
+          AND EXISTS (SELECT 1 FROM playlists WHERE id = ?1 AND owner = ${ownerParam})
+          AND (SELECT COUNT(*) FROM pair) = 2
+          AND (SELECT COUNT(*) FROM visible) = ?4
+          AND NOT EXISTS (SELECT idx, song_master_id FROM visible EXCEPT SELECT idx, value FROM input)`;
+      const result = await db.batch([
+        db.prepare(sql).bind(playlistId, from, to, expectedIds.length, ...input.binds, owner),
+        db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ? AND owner = ? AND changes() = 2")
+          .bind(Math.floor(Date.now() / 1000), playlistId, owner),
+      ]);
+      return result[0].meta.changes === 2;
     },
 
     async updatePlaylistMeta(id: string, patch: { name?: string; comment?: string | null; isPublic?: boolean }): Promise<void> {
@@ -899,43 +967,44 @@ export function createQueries(db: D1Database) {
     async addSongsToPlaylist(playlistId: string, songIds: string[]): Promise<void> {
       if (songIds.length === 0) return;
       const now = Math.floor(Date.now() / 1000);
-      const maxRow = await db.prepare(
-        "SELECT COALESCE(MAX(position), -1) AS maxPos FROM playlist_songs WHERE playlist_id = ?"
-      ).bind(playlistId).first<{ maxPos: number }>();
-      const start = (maxRow?.maxPos ?? -1) + 1;
-      const stmts: D1PreparedStatement[] = songIds.map((sid, i) =>
-        db.prepare(
-          "INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at) VALUES (?, ?, ?, ?)"
-        ).bind(playlistId, sid, start + i, now)
-      );
-      stmts.push(playlistStatsUpdate(db, playlistId, now));
-      await db.batch(stmts);
+      await db.batch([playlistSongsInsert(db, playlistId, songIds, now), playlistStatsUpdate(db, playlistId, now)]);
     },
 
     async removeSongsFromPlaylist(playlistId: string, indices: number[]): Promise<void> {
       if (indices.length === 0) return;
-      // Subsonic semantics: songIndexToRemove is the position within the playlist.
-      // Pull all rows, drop the requested indices, rewrite positions.
-      const existing = await db.prepare(
-        "SELECT song_master_id, position FROM playlist_songs WHERE playlist_id = ? ORDER BY position ASC"
-      ).bind(playlistId).all<{ song_master_id: string; position: number }>();
-
-      const toRemove = new Set(indices);
-      const survivors = existing.results.filter((_, idx) => !toRemove.has(idx));
-
       const now = Math.floor(Date.now() / 1000);
-      const stmts: D1PreparedStatement[] = [
-        db.prepare("DELETE FROM playlist_songs WHERE playlist_id = ?").bind(playlistId),
-      ];
-      survivors.forEach((row, i) => {
-        stmts.push(
-          db.prepare(
-            "INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at) VALUES (?, ?, ?, ?)"
-          ).bind(playlistId, row.song_master_id, i, now)
-        );
-      });
-      stmts.push(playlistStatsUpdate(db, playlistId, now));
-      await db.batch(stmts);
+      const input = playlistJsonInput(indices, 2);
+      await db.batch([
+        db.prepare(`WITH hidden AS MATERIALIZED (${TRASHED_SONGS}), input AS MATERIALIZED (${input.sql}), visible AS MATERIALIZED (
+          SELECT position, ROW_NUMBER() OVER (ORDER BY position) - 1 AS idx
+          FROM playlist_songs WHERE playlist_id = ?1 AND song_master_id NOT IN (SELECT master_id FROM hidden)
+        )
+        DELETE FROM playlist_songs WHERE playlist_id = ?1 AND position IN (
+          SELECT position FROM visible WHERE idx IN (SELECT value FROM input)
+        )`).bind(playlistId, ...input.binds),
+        playlistStatsUpdate(db, playlistId, now),
+      ]);
+    },
+
+    async removeVisiblePlaylistSong(playlistId: string, owner: string, index: number, expectedIds: string[]): Promise<boolean> {
+      const input = playlistJsonInput(expectedIds, 4);
+      const ownerParam = `?${4 + input.binds.length}`;
+      const deleted = db.prepare(`WITH hidden AS MATERIALIZED (${TRASHED_SONGS}), input AS MATERIALIZED (${input.sql}), visible AS MATERIALIZED (
+        SELECT position, song_master_id, ROW_NUMBER() OVER (ORDER BY position) - 1 AS idx
+        FROM playlist_songs WHERE playlist_id = ?1 AND song_master_id NOT IN (SELECT master_id FROM hidden)
+      )
+      DELETE FROM playlist_songs WHERE playlist_id = ?1 AND position = (SELECT position FROM visible WHERE idx = ?2)
+        AND EXISTS (SELECT 1 FROM playlists WHERE id = ?1 AND owner = ${ownerParam})
+        AND (SELECT COUNT(*) FROM visible) = ?3
+        AND NOT EXISTS (SELECT idx, song_master_id FROM visible EXCEPT SELECT idx, value FROM input)`)
+        .bind(playlistId, index, expectedIds.length, ...input.binds, owner);
+      const now = Math.floor(Date.now() / 1000);
+      const stats = db.prepare(`UPDATE playlists SET (song_count, duration) = (
+        SELECT COUNT(*), COALESCE(SUM(sm.duration), 0)
+        FROM playlist_songs ps JOIN song_masters sm ON sm.id = ps.song_master_id WHERE ps.playlist_id = ?1
+      ), updated_at = ?2 WHERE id = ?1 AND owner = ?3 AND changes() > 0`).bind(playlistId, now, owner);
+      const result = await db.batch([deleted, stats]);
+      return result[0].meta.changes === 1;
     },
 
     async deletePlaylist(id: string): Promise<void> {
@@ -1033,13 +1102,13 @@ export function createQueries(db: D1Database) {
 
     // Physical instance columns included so share entries carry the spec's
     // Child.path/suffix/contentType/size like every other listing.
-    async getShareEntries(shareId: string): Promise<SongRow[]> {
+    async getShareEntries(shareId: string): Promise<Array<SongRow & { share_position: number }>> {
       const result = await db.prepare(
-        `SELECT ${SONG_ROW_COLS} FROM share_entries se
-         JOIN song_masters sm ON sm.id = se.song_master_id
+        `SELECT ${SONG_ROW_COLS}, se.position AS share_position FROM share_entries se
+         JOIN ${VISIBLE_SONGS} sm ON sm.id = se.song_master_id
          ${SONG_ROW_JOINS}
          WHERE se.share_id = ? ORDER BY se.position ASC`
-      ).bind(shareId).all<SongRow>();
+      ).bind(shareId).all<SongRow & { share_position: number }>();
       return result.results;
     },
 
@@ -1107,14 +1176,14 @@ export function createQueries(db: D1Database) {
       const sql = filterBySource
         ? `SELECT ar.* FROM artists ar
             WHERE EXISTS (
-              SELECT 1 FROM song_masters sm
+              SELECT 1 FROM ${VISIBLE_SONGS} sm
               JOIN song_instances si ON si.master_id = sm.id
               WHERE (sm.artist_id = ar.id OR sm.album_artist_id = ar.id
                      OR EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = sm.id AND sa.artist_id = ar.id))
                 AND si.source_id = ?
             )
             ORDER BY ar.sort_name ASC NULLS LAST, ar.name ASC`
-        : "SELECT * FROM artists ORDER BY sort_name ASC NULLS LAST, name ASC";
+        : `SELECT * FROM ${VISIBLE_ARTISTS} ORDER BY sort_name ASC NULLS LAST, name ASC`;
 
       const stmt = db.prepare(sql);
       const result = filterBySource
@@ -1298,8 +1367,10 @@ export function createQueries(db: D1Database) {
     }>> {
       const result = await db.prepare(
         `SELECT sj.* FROM scan_jobs sj
-         WHERE sj.started_at = (
-           SELECT MAX(started_at) FROM scan_jobs WHERE source_id = sj.source_id
+         WHERE sj.rowid IN (
+           SELECT (SELECT j.rowid FROM scan_jobs j WHERE j.source_id = s.id
+                   ORDER BY j.started_at DESC, j.rowid DESC LIMIT 1)
+             FROM storage_sources s
          )
          ORDER BY sj.started_at DESC`
       ).all<{
@@ -1561,9 +1632,6 @@ export function createQueries(db: D1Database) {
 // ============================================================================
 async function computePlaylistTotals(db: D1Database, songIds: string[]): Promise<{ count: number; duration: number }> {
   if (songIds.length === 0) return { count: 0, duration: 0 };
-  // would otherwise crash here on createPlaylist / replacePlaylistSongs. We
-  // dedupe by song id (the existing comment about COUNT(*) collapsing dupes
-  // already reflects this) then chunk-sum.
   const uniq = Array.from(new Set(songIds));
   const BATCH = 80;
   let totalCount = 0;
@@ -1578,16 +1646,42 @@ async function computePlaylistTotals(db: D1Database, songIds: string[]): Promise
     totalCount += row?.count ?? 0;
     totalDuration += row?.duration ?? 0;
   }
+  return { count: totalCount, duration: totalDuration };
+}
+
+function playlistJsonInput(values: (string | number)[], firstParam: number): { sql: string; binds: string[] } {
+  const encoder = new TextEncoder();
+  const chunks: { offset: number; json: string }[] = [];
+  let parts: string[] = [], bytes = 2, offset = 0;
+  for (const value of values) {
+    const item = JSON.stringify(value);
+    const size = encoder.encode(item).byteLength + 1;
+    if (parts.length && bytes + size > 1_500_000) {
+      chunks.push({ offset, json: `[${parts.join(",")}]` });
+      offset += parts.length;
+      parts = [];
+      bytes = 2;
+    }
+    parts.push(item);
+    bytes += size;
+  }
+  if (parts.length || !chunks.length) chunks.push({ offset, json: `[${parts.join(",")}]` });
   return {
-    // Multi-occurrences of the same songId still count once in COUNT(*) per
-    // batch; on empty rows we fall back to the dedup'd input length so the
-    // playlists.song_count column never lies about what was inserted.
-    count: totalCount || uniq.length,
-    duration: totalDuration,
+    sql: chunks.map((chunk, i) => `SELECT ${chunk.offset} + CAST(key AS INTEGER) AS idx, value FROM json_each(?${firstParam + i})`).join(" UNION ALL "),
+    binds: chunks.map((chunk) => chunk.json),
   };
 }
 
-function playlistStatsUpdate(db: D1Database, playlistId: string, now: number): D1PreparedStatement {
+export function playlistSongsInsert(db: D1Database, playlistId: string, songIds: string[], now: number): D1PreparedStatement {
+  const input = playlistJsonInput(songIds, 3);
+  return db.prepare(`WITH input AS MATERIALIZED (${input.sql}), tail AS MATERIALIZED (
+    SELECT COALESCE(MAX(position), -1) + 1 AS base FROM playlist_songs WHERE playlist_id = ?1
+  ) INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at)
+    SELECT ?1, input.value, tail.base + input.idx, ?2 FROM tail CROSS JOIN input`)
+    .bind(playlistId, now, ...input.binds);
+}
+
+export function playlistStatsUpdate(db: D1Database, playlistId: string, now: number): D1PreparedStatement {
   return db.prepare(
     `UPDATE playlists
         SET (song_count, duration) = (

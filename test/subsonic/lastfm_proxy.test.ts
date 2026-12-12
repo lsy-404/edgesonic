@@ -143,6 +143,7 @@ function buildDb(opts: { lastfmKey: string; fallbackSources?: string }) {
       suffix TEXT DEFAULT '', content_type TEXT, bit_rate INTEGER, size INTEGER,
       duration INTEGER, missing INTEGER DEFAULT 0
     );
+    CREATE TABLE storage_entries (instance_id TEXT, kind TEXT, path TEXT, source_id TEXT);
     -- 047: getTopSongs now joins annotations for local-first ranking.
     CREATE TABLE annotations (
       user_id TEXT NOT NULL, item_id TEXT NOT NULL,
@@ -176,6 +177,7 @@ function buildDb(opts: { lastfmKey: string; fallbackSources?: string }) {
     INSERT INTO albums (id, name, year) VALUES ('al-spirit', 'In the Lonely Hour', 2014);
     INSERT INTO song_masters (id, album_id, artist_id, title, track, duration)
       VALUES ('sg-stay', 'al-spirit', 'ar-sam', 'Stay With Me', 1, 172);
+    INSERT INTO song_instances (id, master_id, storage_uri, suffix) VALUES ('inst-stay', 'sg-stay', 'r2://stay', 'mp3');
   `);
   return sqlite;
 }

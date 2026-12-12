@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { parseXmlAttrs, useAuth } from "../api";
+import { SMART_PLAYLIST_PRESETS } from "../../../shared/smartPlaylists";
+import type { Track } from "../stores/player";
 import BudgetedImage from "../components/BudgetedImage.vue";
 import Icon from "../components/Icon.vue";
 import {
@@ -21,7 +23,7 @@ import { FluentButton, FluentProgressRing } from "@platform-kit/fluent/vue";
 
 const { locale } = useI18n();
 const router = useRouter();
-const { authFetch, coverArtUrl, hasPerm } = useAuth();
+const { authFetch, edgesonicPost, coverArtUrl, hasPerm } = useAuth();
 const player = usePlayerStore();
 const detail = useDetailStore();
 const sections: HomeSection[] = ["newest", "frequent", "recent"];
@@ -39,6 +41,15 @@ const failed = ref(new Set<HomeSection>());
 const brokenCovers = ref(new Set<string>());
 const playingAlbum = ref("");
 const playError = ref(false);
+type MixKey = keyof typeof SMART_PLAYLIST_PRESETS;
+const mixes: MixKey[] = ["neverPlayed", "forgottenFavorites", "recentlyAdded"];
+const mixing = ref<MixKey | null>(null);
+const mixStatus = ref<"empty" | "failed" | null>(null);
+const similarSongs = ref<Track[]>([]);
+const similarLoading = ref(false);
+const similarFailed = ref(false);
+let similarGeneration = 0;
+let similarAbort: AbortController | null = null;
 let loadGeneration = 0;
 let playGeneration = 0;
 const sectionGeneration: Record<HomeSection, number> = {
@@ -135,6 +146,8 @@ async function play(album: HomeAlbum, shuffle = false) {
   playAbort = controller;
   const token = ++playGeneration;
   playingAlbum.value = album.id;
+  mixing.value = null;
+  mixStatus.value = null;
   playError.value = false;
   try {
     const xml = await authFetch(
@@ -154,6 +167,53 @@ async function play(album: HomeAlbum, shuffle = false) {
     if (token === playGeneration) playingAlbum.value = "";
   }
 }
+async function playMix(key: MixKey) {
+  playAbort?.abort();
+  const controller = new AbortController();
+  playAbort = controller;
+  const token = ++playGeneration;
+  mixing.value = key;
+  playingAlbum.value = "";
+  playError.value = false;
+  mixStatus.value = null;
+  try {
+    const result = JSON.parse(await edgesonicPost("smart-playlists/preview", { rules: SMART_PLAYLIST_PRESETS[key] }, controller.signal)) as { songs?: Array<Partial<Track>>; error?: string };
+    if (!result.songs) throw new Error(result.error || "Mix unavailable");
+    const songs: Track[] = result.songs.filter((song) => song.id && song.title).map((song) => ({ id: song.id!, title: song.title!, artist: song.artist ?? "", album: song.album ?? "", coverArt: song.coverArt, duration: song.duration ?? 0, starred: song.starred }));
+    if (controller.signal.aborted || token !== playGeneration) return;
+    if (!songs.length) { mixStatus.value = "empty"; return; }
+    player.setQueue(shuffled(songs), 0);
+  } catch {
+    if (!controller.signal.aborted && token === playGeneration) mixStatus.value = "failed";
+  } finally { if (token === playGeneration) mixing.value = null; }
+}
+function editMix(key: MixKey) { void router.push({ path: "/playlists", query: { newSmart: key } }); }
+async function loadSimilar(id: string | undefined) {
+  similarAbort?.abort();
+  const generation = ++similarGeneration;
+  similarSongs.value = [];
+  similarFailed.value = false;
+  if (!id || !hasPerm("browse")) { similarLoading.value = false; return; }
+  const controller = new AbortController();
+  similarAbort = controller;
+  similarLoading.value = true;
+  try {
+    const xml = await authFetch("getSimilarSongs", { id, count: "8", localOnly: "true" }, controller.signal);
+    if (!isSuccessfulSubsonicResponse(xml)) throw new Error("Similar songs unavailable");
+    if (generation !== similarGeneration || controller.signal.aborted) return;
+    similarSongs.value = tracksFromXml(parseXmlAttrs(xml, "song"), { id: "", name: "", artist: "", songCount: 0 });
+  } catch {
+    if (generation === similarGeneration && !controller.signal.aborted) similarFailed.value = true;
+  } finally { if (generation === similarGeneration) similarLoading.value = false; }
+}
+watch(() => currentTrack.value?.id, (id) => { void loadSimilar(id); }, { immediate: true });
+function playSimilar(index: number) {
+  playAbort?.abort();
+  playGeneration++;
+  mixing.value = null;
+  playingAlbum.value = "";
+  player.setQueue(similarSongs.value, index);
+}
 function hideCover(id: string) {
   brokenCovers.value = new Set([...brokenCovers.value, id]);
 }
@@ -169,6 +229,8 @@ onBeforeUnmount(() => {
   playGeneration++;
   for (const section of sections) sectionAbort[section]?.abort();
   playAbort?.abort();
+  similarGeneration++;
+  similarAbort?.abort();
 });
 </script>
 
@@ -228,8 +290,30 @@ onBeforeUnmount(() => {
         <Icon name="heart" />{{ msg("liked") }}</FluentButton
       ><FluentButton @click="go('/playlists')">
         <Icon name="playlist" />{{ msg("playlists") }}
-      </FluentButton>
+      </FluentButton><FluentButton @click="go('/listening-history')"><Icon name="clock" />{{ msg("history") }}</FluentButton>
     </nav>
+    <section v-if="!empty && hasPerm('browse') && hasPerm('stream')" class="mix-section" :aria-label="msg('mixes')">
+      <header class="section-heading"><div><h2>{{ msg("mixes") }}</h2><p>{{ msg("mixesHint") }}</p></div></header>
+      <div class="mix-list">
+        <div v-for="(key, index) in mixes" :key="key" class="mix-row">
+          <span class="mix-number">0{{ index + 1 }}</span>
+          <button class="mix-play" type="button" :disabled="!!mixing" @click="playMix(key)"><Icon name="play" />{{ msg(key) }}</button>
+          <button v-if="hasPerm('manage_playlists')" class="mix-edit" type="button" :aria-label="msg('editMix', { name: msg(key) })" :title="msg('editMix', { name: msg(key) })" @click="editMix(key)"><Icon name="edit" /></button>
+        </div>
+      </div>
+      <p v-if="mixStatus" class="section-empty" role="status">{{ msg(mixStatus === "empty" ? "mixEmpty" : "mixFailed") }}</p>
+    </section>
+    <section v-if="currentTrack && hasPerm('browse') && hasPerm('stream')" class="similar-section" :aria-label="msg('similarTitle')" :aria-busy="similarLoading">
+      <header class="section-heading"><div><h2>{{ msg("similarTitle") }}</h2><p>{{ msg("similarHint") }}</p></div></header>
+      <p v-if="similarLoading" class="section-empty">{{ msg("similarLoading") }}</p>
+      <p v-else-if="similarFailed" class="section-empty" role="status">{{ msg("similarFailed") }}</p>
+      <p v-else-if="!similarSongs.length" class="section-empty">{{ msg("similarEmpty") }}</p>
+      <div v-else class="similar-list">
+        <button v-for="(song, index) in similarSongs" :key="song.id" type="button" class="similar-row" :aria-label="msg('playSimilar', { name: song.title })" @click="playSimilar(index)">
+          <Icon name="play" /><span class="similar-text"><strong>{{ song.title }}</strong><small>{{ song.artist }}<template v-if="song.album"> · {{ song.album }}</template></small></span>
+        </button>
+      </div>
+    </section>
     <section v-if="empty" class="empty-library">
       <span class="empty-icon"><Icon name="album" size="32" /></span>
       <h2>{{ msg("emptyTitle") }}</h2>
@@ -468,6 +552,19 @@ button:disabled {
 .shortcuts button {
   padding: 0.45rem 0.65rem;
 }
+.mix-section, .similar-section { margin: 0 0 2.35rem; }
+.mix-list { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.mix-row { display: flex; align-items: center; gap: 0.55rem; padding: 0.45rem 0.65rem; border: 1px solid var(--color-border-subtle); border-radius: 6px; background: var(--color-bg-secondary); }
+.mix-number { color: var(--color-text-secondary); font-size: 0.75rem; }
+.mix-play, .mix-edit, .similar-row { border: 0; background: transparent; color: var(--color-text-primary); cursor: pointer; font: inherit; }
+.mix-play { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 600; }
+.mix-edit { color: var(--color-text-secondary); padding: 0.3rem; }
+.similar-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.5rem; }
+.similar-row { display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0.6rem 0.35rem; border-bottom: 1px solid var(--color-border-subtle); text-align: left; }
+.similar-row:hover, .mix-play:hover { color: var(--color-accent-primary); }
+.similar-text { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
+.similar-text strong, .similar-text small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.similar-text small { color: var(--color-text-secondary); }
 .sections {
   display: grid;
   gap: 2.35rem;
@@ -610,6 +707,9 @@ button:disabled {
   color: var(--color-accent-primary);
 }
 @media (max-width: 680px) {
+  .mix-row { flex: 1 1 100%; }
+  .mix-play { flex: 1; text-align: left; }
+  .similar-list { grid-template-columns: 1fr; }
   .quiet span {
     display: none;
   }

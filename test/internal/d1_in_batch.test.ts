@@ -57,8 +57,8 @@ type CallRow = {
 };
 
 function inPlaceholderCount(sql: string): number {
-  // Count ? inside the first `IN (…)` parens; defensive for nested SQL.
-  const m = sql.match(/IN\s*\(([^)]*)\)/i);
+  // Ignore unbound visibility subqueries and count the bound list or JSON expansion.
+  const m = sql.match(/\bIN\s*\(\s*((?:\?\s*,\s*)*\?|SELECT\s+value\s+FROM\s+json_each\s*\(\s*\?\s*\))\s*\)/i);
   if (!m) return 0;
   return (m[1].match(/\?/g) ?? []).length;
 }

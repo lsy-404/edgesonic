@@ -20,6 +20,7 @@ import { parseStorageUri } from "../../adapters";
 import { listWebdavFolder } from "../../utils/mediaFolder";
 import type { SourceRow } from "../../utils/slices";
 import { R2_SOURCE_ID, findR2EntryByPath } from "../../utils/storageResolver";
+import { R2_TRASH_SOURCE_ID } from "../../utils/storageTrashSchema";
 
 export const browseRoutes = new Hono();
 
@@ -31,7 +32,7 @@ browseRoutes.get("/files/song-locations", permissionMiddleware("manage_files"), 
             se.id AS entry_id, se.source_id AS entry_source_id, se.path, se.display_name,
             ss.name AS source_name
        FROM song_instances si
-       LEFT JOIN storage_entries se ON se.instance_id = si.id AND se.kind = 'file'
+       LEFT JOIN storage_entries se ON se.instance_id = si.id AND se.kind = 'file' AND se.source_id != '${R2_TRASH_SOURCE_ID}'
        LEFT JOIN storage_sources ss ON ss.id = COALESCE(se.source_id, si.source_id)
       WHERE si.master_id = ? AND si.missing = 0
       ORDER BY COALESCE(se.source_id, si.source_id), se.path, si.created_at`,
@@ -97,6 +98,7 @@ browseRoutes.get("/files/list", permissionMiddleware("download"), async (c) => {
       source: "r2",
       path,
       dirs: rows.results.filter((row) => row.kind === "folder").map((row) => ({
+        entryId: row.id,
         name: row.display_name,
         modifiedAt: row.updated_at,
       })),

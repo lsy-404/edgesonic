@@ -31,7 +31,6 @@ import { createSubsonicAdapter } from "../adapters/subsonic";
 import { getFeature, parseChain } from "../utils/features";
 import type { StreamResult } from "../adapters/index";
 import type { Share } from "../types/entities";
-import type { SongRow } from "../db/queries";
 
 export const sharePublicRoutes = new Hono();
 
@@ -54,6 +53,7 @@ function formatExpires(unixSeconds: number): string {
 }
 
 interface RenderTrack {
+  position: number;
   title: string;
   artist: string | null;
   album?: string | null;
@@ -247,7 +247,7 @@ function renderShareHtml(input: RenderInput): string {
     <div class="label">// EdgeSonic Share //</div>
     <h1>${safeTitle}</h1>
     <div class="meta">${subtitle}</div>
-    <audio id="player" controls preload="metadata" src="/share/${safeId}?stream=1&amp;t=0"></audio>
+    <audio id="player" controls preload="metadata" src="/share/${safeId}?stream=1&amp;t=${input.tracks[0].position}"></audio>
     <ol class="tracks">
 ${input.tracks
   .map((tr, i) => {
@@ -256,11 +256,11 @@ ${input.tracks
       .filter((x): x is string => !!x)
       .map((x) => escapeHtml(x));
     const sub = subParts.length ? `<span class="t-artist">${subParts.join(" · ")}</span>` : "";
-    return `      <li class="track${i === 0 ? " active" : ""}" data-src="/share/${safeId}?stream=1&amp;t=${i}">
+    return `      <li class="track${i === 0 ? " active" : ""}" data-src="/share/${safeId}?stream=1&amp;t=${tr.position}">
         <span class="t-num">${String(i + 1).padStart(2, "0")}</span>
         <span class="t-title">${escapeHtml(tr.title)}${sub}</span>
         <span class="t-dur">${dur}</span>
-        <a class="t-dl" href="/share/${safeId}?stream=1&amp;t=${i}&amp;download=1" download title="下载 · download">↓</a>
+        <a class="t-dl" href="/share/${safeId}?stream=1&amp;t=${tr.position}&amp;download=1" download title="下载 · download">↓</a>
       </li>`;
   })
   .join("\n")}
@@ -319,7 +319,7 @@ sharePublicRoutes.get("/share/:id", async (c) => {
     return c.text("Share has expired", 410, { "Content-Type": "text/plain; charset=UTF-8" });
   }
 
-  const songs: SongRow[] = await queries.getShareEntries(id);
+  const songs = await queries.getShareEntries(id);
   if (songs.length === 0) {
     return c.text("Share has no entries", 404, { "Content-Type": "text/plain; charset=UTF-8" });
   }
@@ -339,6 +339,7 @@ sharePublicRoutes.get("/share/:id", async (c) => {
       description: share.description,
       expiresAt: share.expires_at,
       tracks: songs.map((s) => ({
+        position: s.share_position,
         title: s.title,
         artist: s.artist_name,
         album: s.album_name,
@@ -352,19 +353,13 @@ sharePublicRoutes.get("/share/:id", async (c) => {
   }
 
   // ----- Byte-stream branch (audio clients, <audio> element) -----
-  // `t` selects the entry by 0-based position so every track in a multi-song
-  // share is reachable anonymously (the landing page's track list drives it).
-  // Absent → 0, keeping pre-existing `?stream=1` links working. Non-numeric
-  // or out-of-range values 404 instead of silently playing the wrong song.
+  // Stored positions keep links stable while earlier entries are in the trash.
   const rawTrack = c.req.query("t");
-  let trackIndex = 0;
-  if (rawTrack !== undefined) {
-    trackIndex = Number.parseInt(rawTrack, 10);
-    if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= songs.length) {
-      return c.text("Track not found in share", 404, { "Content-Type": "text/plain; charset=UTF-8" });
-    }
+  const first = rawTrack === undefined ? songs[0]
+    : songs.find(song => String(song.share_position) === rawTrack);
+  if (!first) {
+    return c.text("Track not found in share", 404, { "Content-Type": "text/plain; charset=UTF-8" });
   }
-  const first = songs[trackIndex];
   const instances = await queries.getSongInstances(first.id);
   if (instances.length === 0) {
     return c.text("Shared song has no playable source", 404, { "Content-Type": "text/plain; charset=UTF-8" });

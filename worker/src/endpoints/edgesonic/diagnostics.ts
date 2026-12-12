@@ -23,8 +23,9 @@ import {
 import { compilationMarkerStatement } from "../../utils/albumIdentity";
 import { artistInsertStatements, deleteUnusedArtists, parseAlbumArtistCredit } from "../../utils/artistCredits";
 import { r2KeyFromUri } from "../../utils/storageResolver";
+import { r2TrashBlocksDirectRead } from "../../utils/storageTrash";
+import { scanLibraryPage } from "../../utils/libraryCheckPages";
 import {
-  buildDiagnosticsReport,
   dataSegmentMatch,
   defaultFileMode,
   findFolderAlbumIssues,
@@ -79,7 +80,7 @@ function failure(error: string) {
 async function retireFor(env: Env, songId: string, mode: FileMode): Promise<{ retired: RetireResult[]; failed: RetireResult[] }> {
   const snapshot = await loadCatalogSnapshot(env.DB, { songIds: [songId] });
   const song = snapshot.songsById.get(songId);
-  if (!song) return { retired: [], failed: [] };
+  if (!song || song.in_trash) return { retired: [], failed: [] };
   const results: RetireResult[] = [];
   for (const instanceId of planRetirement(snapshot.instancesByMaster.get(songId) ?? [], mode)) {
     results.push(...await retireInstance(env, instanceId));
@@ -92,7 +93,12 @@ async function retireFor(env: Env, songId: string, mode: FileMode): Promise<{ re
 // GET /edgesonic/diagnostics/scan
 // ---------------------------------------------------------------------------
 diagnosticsRoutes.get("/diagnostics/scan", guard, async (c) => {
-  const report = buildDiagnosticsReport(await loadCatalogSnapshot(c.env.DB));
+  const { phase = "index", after = "", revision } = c.req.query();
+  if (phase !== "index" && phase !== "songs" && phase !== "albums" && phase !== "empty" && phase !== "artists") {
+    return c.json(failure("Unknown diagnostic phase"), 400);
+  }
+  const report = await scanLibraryPage(c.env.DB, phase, after, revision);
+  if (!report) return c.json(failure("catalog_changed"), 409);
   return c.json({ ok: true, canDeleteFiles: await canDeleteFiles(c.env, c.get("user")), ...report });
 });
 
@@ -114,11 +120,16 @@ diagnosticsRoutes.post("/diagnostics/fingerprint", guard, async (c) => {
       remaining.push(id);
       continue;
     }
+    processed++;
     const row = await c.env.DB.prepare(
-      `SELECT si.storage_uri, si.suffix, si.size, so.physical_key, so.size AS object_size
+      `SELECT si.storage_uri, si.storage_object_id, si.suffix, si.size, si.source_etag,
+              so.physical_key, so.size AS object_size, so.etag AS object_etag
        FROM song_instances si LEFT JOIN storage_objects so ON so.id = si.storage_object_id
-       WHERE si.id = ?`,
-    ).bind(id).first<{ storage_uri: string; suffix: string; size: number | null; physical_key: string | null; object_size: number | null }>();
+       WHERE si.id = ? AND si.missing = 0`,
+    ).bind(id).first<{
+      storage_uri: string; storage_object_id: string | null; suffix: string; size: number | null;
+      source_etag: string | null; physical_key: string | null; object_size: number | null; object_etag: string | null;
+    }>();
     if (!row) {
       results.push({ id, fingerprint: null, error: "not found" });
       continue;
@@ -128,12 +139,21 @@ diagnosticsRoutes.post("/diagnostics/fingerprint", guard, async (c) => {
       results.push({ id, fingerprint: null, error: "unsupported source" });
       continue;
     }
-    processed++;
-    bytes += row.object_size ?? row.size ?? 0;
     try {
+      if (await r2TrashBlocksDirectRead(c.env.DB, key)) {
+        results.push({ id, fingerprint: null, error: "not found" });
+        continue;
+      }
+      bytes += row.object_size ?? row.size ?? 0;
       const value = await fingerprintR2Object(c.env.MUSIC_BUCKET, key, row.suffix);
       if (value) {
-        await c.env.DB.prepare("UPDATE song_instances SET source_dedup_key = ? WHERE id = ?").bind(value, id).run();
+        const result = await c.env.DB.prepare(
+          `UPDATE song_instances SET source_dedup_key = ? WHERE id = ? AND missing = 0
+             AND (storage_uri, storage_object_id, suffix, size, source_etag) IS (?, ?, ?, ?, ?)
+             AND (SELECT physical_key, size, etag FROM storage_objects WHERE id = song_instances.storage_object_id) IS (?, ?, ?)`,
+        ).bind(value, id, row.storage_uri, row.storage_object_id, row.suffix, row.size, row.source_etag,
+          row.physical_key, row.object_size, row.object_etag).run();
+        if (!result.meta.changes) throw new Error("Instance changed while reading");
       }
       results.push({ id, fingerprint: parseFingerprint(value)?.identity ?? null });
     } catch (error) {
@@ -154,6 +174,7 @@ diagnosticsRoutes.post("/diagnostics/songs/merge", guard, async (c) => {
   if (!survivorId || songIds.length === 0 || !mode) return c.json(failure("Missing survivorId, songIds or mode"), 400);
 
   const snapshot = await loadCatalogSnapshot(c.env.DB, { songIds: [survivorId, ...songIds] });
+  if (snapshot.songs.some(song => song.in_trash)) return c.json(failure("A song is in the trash; rescan"), 409);
   if (!snapshot.songsById.has(survivorId)) return c.json(failure("The song to keep no longer exists; rescan"), 409);
   if (songIds.some((id) => !snapshot.songsById.has(id))) return c.json(failure("Some songs no longer exist; rescan"), 409);
   const instances = [survivorId, ...songIds].flatMap((id) => snapshot.instancesByMaster.get(id) ?? []);
@@ -196,6 +217,7 @@ diagnosticsRoutes.post("/diagnostics/albums/merge", guard, async (c) => {
   if (!survivorId || albumIds.length === 0 || !requested) return c.json(failure("Missing survivorId, albumIds or mode"), 400);
 
   const snapshot = await loadCatalogSnapshot(c.env.DB, { albumIds: [survivorId, ...albumIds] });
+  if (snapshot.songs.some(song => song.in_trash)) return c.json(failure("An album contains trashed songs; rescan"), 409);
   if (!snapshot.albumsById.has(survivorId)) return c.json(failure("The album to keep no longer exists; rescan"), 409);
   if (albumIds.some((id) => !snapshot.albumsById.has(id))) return c.json(failure("Some albums no longer exist; rescan"), 409);
 

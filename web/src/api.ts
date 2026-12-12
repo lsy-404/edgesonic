@@ -132,6 +132,63 @@ function readCachedPerms(): Record<string, boolean> {
   } catch { return {}; }
 }
 const permissions = ref<Record<string, boolean>>(readCachedPerms());
+const OFFLINE_OWNER_KEY = "edgesonic:offline-owner";
+const AUTH_REVISION_KEY = "edgesonic:auth-revision";
+type OfflineGrant = { username: string; id: string };
+
+function readOfflineGrant(): OfflineGrant | null {
+  try {
+    const grant = JSON.parse(localStorage.getItem(OFFLINE_OWNER_KEY) || "null");
+    return typeof grant?.username === "string" && typeof grant.id === "string" && grant.id ? grant : null;
+  } catch {
+    return null;
+  }
+}
+
+const verifiedOfflineGrant = ref(readOfflineGrant());
+const offlineStorageRevision = ref(0);
+
+function resetOfflineAuthorization(): void {
+  verifiedOfflineGrant.value = null;
+  localStorage.removeItem(OFFLINE_OWNER_KEY);
+  localStorage.setItem(AUTH_REVISION_KEY, crypto.randomUUID());
+}
+
+function updateOfflineAuthorization(confirmedUsername: string, ownerId?: string | null): void {
+  const grant = confirmedUsername && ownerId && level.value > 0
+    && permissions.value.download === true && permissions.value.stream === true
+    ? { username: confirmedUsername, id: ownerId } : null;
+  if (grant) localStorage.setItem(OFFLINE_OWNER_KEY, JSON.stringify(grant));
+  else localStorage.removeItem(OFFLINE_OWNER_KEY);
+  verifiedOfflineGrant.value = grant;
+}
+
+export function currentOfflineOwner(): string {
+  const grant = verifiedOfflineGrant.value;
+  if (grant && token.value && grant.username === username.value && level.value > 0
+      && permissions.value.download === true && permissions.value.stream === true
+      && (!activation.value.enabled || activation.value.active)
+      && localStorage.getItem("edgesonic_logged_in") === "1"
+      && localStorage.getItem("edgesonic_user") === grant.username
+      && localStorage.getItem(OFFLINE_OWNER_KEY) === JSON.stringify(grant)) {
+    return grant.id;
+  }
+  return "";
+}
+
+export const offlineOwner = computed(() => {
+  void offlineStorageRevision.value;
+  return currentOfflineOwner();
+});
+
+if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
+  if (event.storageArea !== localStorage) return;
+  if (!event.key || [OFFLINE_OWNER_KEY, AUTH_REVISION_KEY, "edgesonic_user", "edgesonic_logged_in"].includes(event.key)) {
+    verifiedOfflineGrant.value = readOfflineGrant();
+    offlineStorageRevision.value++;
+  }
+});
+
 const nickname = ref(localStorage.getItem("edgesonic_nickname") || "");
 const avatarKey = ref(localStorage.getItem("edgesonic_avatar_key") || "");
 const email = ref(localStorage.getItem("edgesonic_email") || "");
@@ -207,6 +264,7 @@ export function useAuth() {
       body: JSON.stringify({ username: u, password: p }),
     });
     if (data.ok) {
+      resetOfflineAuthorization();
       token.value = "1";
       username.value = data.username || "";
       level.value = data.level ?? 0;
@@ -227,6 +285,7 @@ export function useAuth() {
       credentials: "same-origin",
     });
     if (data.ok) {
+      resetOfflineAuthorization();
       token.value = "1";
       username.value = data.username || "";
       level.value = data.level ?? 0;
@@ -246,6 +305,7 @@ export function useAuth() {
       credentials: "same-origin",
     });
     if (data.ok) {
+      resetOfflineAuthorization();
       token.value = "1";
       username.value = data.username || "";
       level.value = data.level ?? 0;
@@ -354,6 +414,7 @@ export function useAuth() {
 
   async function logout() {
     const wasSso = authSource.value === "sso";
+    resetOfflineAuthorization();
     token.value = ""; username.value = ""; level.value = 0;
     permissions.value = {}; nickname.value = ""; avatarKey.value = "";
     email.value = ""; emailVerified.value = false;
@@ -444,7 +505,7 @@ export function useAuth() {
       READ_REQUEST_TIMEOUT_MS,
     );
     if (resp.status === 401) {
-      handleAuthError({ status: resp.status });
+      if (!signal?.aborted) handleAuthError({ status: resp.status });
       return "";
     }
     return text;
@@ -468,13 +529,17 @@ export function useAuth() {
   // distinguish "session expired" from "request failed" and toast + redirect
   // accordingly (see handleAuthError). The body is still text() so XML-shaped
   // /rest errors keep working for Subsonic callers.
-  async function fetchAt(base: string, path: string, params?: Record<string, string>, signal?: AbortSignal): Promise<string> {
+  async function fetchAt(
+    base: string, path: string, params?: Record<string, string>, signal?: AbortSignal, confirmUnauthorized = true,
+  ): Promise<string> {
     const url = `${base}/${path}?${signedParams(params).toString()}`;
     const { response: resp, text } = await fetchTextWithTimeout(url, { credentials: "same-origin", signal }, READ_REQUEST_TIMEOUT_MS);
     if (resp.status === 401 || resp.status === 403) {
       const err = new Error("session expired") as Error & { status: number };
       err.status = resp.status;
-      if (resp.status === 401) handleAuthError(err);
+      if (confirmUnauthorized && !signal?.aborted) {
+        if (resp.status === 401) handleAuthError(err);
+      }
       throw err;
     }
     return text;
@@ -492,7 +557,9 @@ export function useAuth() {
   }
 
   async function confirmSessionFailure() {
+    if (!token.value) return;
     if (sessionCheckInFlight) return sessionCheckInFlight;
+    const revision = localStorage.getItem(AUTH_REVISION_KEY);
     sessionCheckInFlight = (async () => {
       try {
         const { response: resp } = await fetchTextWithTimeout(`${EDGESONIC_BASE}/auth/sessions/list?${signedParams().toString()}`, {
@@ -503,6 +570,7 @@ export function useAuth() {
         // A failed verification cannot prove the browser still has a session.
       }
 
+      if (localStorage.getItem(AUTH_REVISION_KEY) !== revision) return;
       showError(i18n.global.t("common.sessionExpired"));
       await logout();
       await router.replace("/login");
@@ -510,10 +578,9 @@ export function useAuth() {
     return sessionCheckInFlight;
   }
 
-  async function refreshSsoSession(): Promise<boolean> {
-    if (authSource.value !== "sso") return false;
-    if (ssoRefreshInFlight) return ssoRefreshInFlight;
-    ssoRefreshInFlight = (async () => {
+  async function refreshSsoSession(signal?: AbortSignal): Promise<boolean> {
+    if (authSource.value !== "sso" || signal?.aborted) return false;
+    ssoRefreshInFlight ??= (async () => {
       try {
         const data = await requestJson<{ ok?: boolean; expiresAt?: number }>(`${EDGESONIC_BASE}/auth/sso/refresh`, {
           method: "POST",
@@ -524,7 +591,19 @@ export function useAuth() {
         return false;
       }
     })().finally(() => { ssoRefreshInFlight = null; });
-    return ssoRefreshInFlight;
+    if (!signal) return ssoRefreshInFlight;
+
+    // Let a cancelled caller leave without interrupting the shared cookie refresh.
+    let stop: () => void = () => {};
+    const stopped = new Promise<boolean>((resolve) => {
+      stop = () => resolve(false);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    try {
+      return await Promise.race([ssoRefreshInFlight, stopped]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
   }
 
   // A 401 may come from a stale cookie after a page was left open. Confirm it
@@ -549,17 +628,20 @@ export function useAuth() {
   // Refresh the current user's effective permissions + profile. Called after
   // login and on app mount; a 401 flows through handleAuthError (logout), any
   // other failure keeps the cached values so the UI stays usable offline.
-  async function fetchMe(allowSsoRefresh = true): Promise<boolean> {
+  async function fetchMe(allowSsoRefresh = true, signal?: AbortSignal): Promise<boolean> {
+    const revision = localStorage.getItem(AUTH_REVISION_KEY);
+    const stillCurrent = () => !signal?.aborted && localStorage.getItem(AUTH_REVISION_KEY) === revision;
     try {
-      const data = JSON.parse(await edgesonicFetch("auth/me")) as {
+      const data = JSON.parse(await fetchAt(EDGESONIC_BASE, "auth/me", undefined, signal, false)) as {
         ok: boolean; username?: string; level?: number; authSource?: "local" | "sso";
         nickname?: string | null; avatarKey?: string | null;
         email?: string | null; emailVerified?: boolean;
-        permissions?: Record<string, boolean>;
+        permissions?: Record<string, boolean>; offlineOwnerId?: string | null;
         subsonicMasterPasswordNotice?: SubsonicMasterPasswordNotice | null;
         activation?: unknown;
       };
-      if (!data.ok) return false;
+      if (!data.ok || !stillCurrent()) return false;
+      if (data.username && data.username !== username.value) resetOfflineAuthorization();
       token.value = "1";
       username.value = data.username || username.value;
       authSource.value = data.authSource === "sso" ? "sso" : "local";
@@ -587,17 +669,21 @@ export function useAuth() {
       localStorage.setItem("edgesonic_email", email.value);
       localStorage.setItem("edgesonic_email_verified", emailVerified.value ? "1" : "0");
       localStorage.setItem("edgesonic_perms", JSON.stringify(permissions.value));
+      updateOfflineAuthorization(data.username || "", data.offlineOwnerId);
       return true;
     } catch (e) {
-      if (allowSsoRefresh && authSource.value === "sso" && (e as { status?: number })?.status === 401) {
-        if (await refreshSsoSession()) return fetchMe(false);
-      }
+      if (!stillCurrent() || (e as { status?: number })?.status !== 401) return false;
+      const refreshed = allowSsoRefresh && authSource.value === "sso" && await refreshSsoSession(signal);
+      if (!stillCurrent()) return false;
+      if (refreshed) return fetchMe(false, signal);
+      updateOfflineAuthorization("");
       handleAuthError(e);
       return false;
     }
   }
 
   async function completeSsoLogin(): Promise<LoginResult> {
+    resetOfflineAuthorization();
     const restored = await fetchMe();
     return restored
       ? { ok: true, name: username.value, level: level.value }
