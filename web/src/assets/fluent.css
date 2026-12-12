@@ -248,7 +248,9 @@ button.btn-primary:disabled, button.btn-secondary:disabled, button.btn-danger:di
 .edgesonic-fluent-theme :where(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--accent-base); outline-offset: 2px; }
 .edgesonic-fluent-theme :where(input[type="checkbox"], input[type="radio"]):disabled { opacity: .55; cursor: not-allowed; }
 .edgesonic-fluent-theme input[type="range"] { accent-color: var(--accent-base); }
-.edgesonic-fluent-theme input[type="range"]:focus-visible { outline: 2px solid var(--accent-base); outline-offset: 3px; }
+.fluent-slider__input:focus,
+.edgesonic-fluent-theme input[type="range"]:focus { outline: none; }
+.edgesonic-fluent-theme input[type="range"]:focus-visible { accent-color: var(--accent-pressed); }
 .edgesonic-fluent-theme .seg-btn.active { border-color: var(--accent-base); background: var(--accent-base); color: var(--accent-text); }
 @media (forced-colors: active) {
   .edgesonic-fluent-theme :where(button, input, textarea, select) { forced-color-adjust: auto; }

@@ -170,10 +170,14 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary); border-color: var(--color-border-subtle);
 }
 .player-volume :deep(.player-volume__button:hover), .player-volume :deep(.player-volume__button:focus-visible) { color: var(--color-accent-primary); border-color: var(--color-accent-dim); }
-.player-volume__desktop-slider:focus-within, .player-volume__popup-slider:focus-within { outline: 2px solid var(--accent-base); outline-offset: 3px; border-radius: 4px; }
 .player-volume__desktop-slider {
   position: relative; display: flex; align-items: center; height: 28px;
   padding-right: 4.5ch; box-sizing: content-box;
+  opacity: 0; transition: opacity var(--fluent-fast);
+}
+.player-volume:hover .player-volume__desktop-slider,
+.player-volume:has(:focus-visible, :active) .player-volume__desktop-slider {
+  opacity: 1;
 }
 .player-volume__percent {
   position: absolute; right: 0; bottom: 50%; transform: translateY(50%);
