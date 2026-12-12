@@ -13,11 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import { matchLyricFiles } from "../../../shared/lyricMatching";
+
 export type UploadKind = "audio" | "lyrics" | "variant" | "sidecar" | "encrypted";
 
 export interface UploadFileLike {
   name: string;
   webkitRelativePath?: string;
+  type?: string;
 }
 
 export interface UploadItem<T extends UploadFileLike = UploadFileLike> {
@@ -25,10 +28,11 @@ export interface UploadItem<T extends UploadFileLike = UploadFileLike> {
   kind: UploadKind;
   stem: string;
   relativeDir: string;
+  uploadName?: string;
   selected: boolean;
 }
 
-const AUDIO_EXTENSIONS = new Set(["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff", "alac", "ape", "wma"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "aiff", "alac", "ape", "wma", "aif", "mp4", "m4b", "dsf"]);
 const LYRIC_EXTENSIONS = new Set(["lrc", "ttml", "krc", "elrc"]);
 export const ENCRYPTED_AUDIO_EXTENSIONS = new Set([
   "ncm", "uc", "mg3d", "kwm", "xm", "x2m", "x3m", "tm0", "tm2", "tm3", "tm6", "cache",
@@ -48,14 +52,14 @@ export function relativeDirOf(file: UploadFileLike) {
 
 export function classifyUploadItems<T extends UploadFileLike>(files: T[]): UploadItem<T>[] {
   const audioKeys = new Map<string, number>();
-  return files.map((file) => {
+  const items: UploadItem<T>[] = files.map((file) => {
     const suffix = suffixOf(file.name);
     const stem = stemOf(file.name);
     const relativeDir = relativeDirOf(file);
     let kind: UploadKind = "sidecar";
     if (LYRIC_EXTENSIONS.has(suffix)) kind = "lyrics";
     else if (ENCRYPTED_AUDIO_EXTENSIONS.has(suffix)) kind = "encrypted";
-    else if (AUDIO_EXTENSIONS.has(suffix)) {
+    else if (AUDIO_EXTENSIONS.has(suffix) && (suffix !== "mp4" || file.type?.startsWith("audio/"))) {
       const key = `${relativeDir}\u0000${stem}`;
       const count = audioKeys.get(key) || 0;
       audioKeys.set(key, count + 1);
@@ -63,6 +67,31 @@ export function classifyUploadItems<T extends UploadFileLike>(files: T[]): Uploa
     }
     return { file, kind, stem, relativeDir, selected: kind !== "encrypted" };
   });
+
+  const directories = new Map<string, UploadItem<T>[]>();
+  for (const item of items) {
+    if (item.kind === "sidecar") continue;
+    const batch = directories.get(item.relativeDir) || [];
+    batch.push(item);
+    directories.set(item.relativeDir, batch);
+  }
+  for (const batch of directories.values()) {
+    const audio = batch.filter(item => item.kind !== "lyrics").map(item => item.file.name);
+    if (!audio.length) continue;
+    for (const suffix of LYRIC_EXTENSIONS) {
+      const lyrics = batch.filter(item => item.kind === "lyrics" && suffixOf(item.file.name) === suffix);
+      if (!lyrics.length) continue;
+      const matched = matchLyricFiles(audio, lyrics.map(item => item.file.name));
+      for (const item of lyrics) {
+        const stem = matched.get(item.file.name);
+        if (!stem) continue;
+        const name = stem + "." + suffix;
+        if (name !== item.file.name) item.uploadName = name;
+        item.stem = stem;
+      }
+    }
+  }
+  return items;
 }
 
 export function normalizeAudioVariants<T extends UploadFileLike>(items: UploadItem<T>[]) {

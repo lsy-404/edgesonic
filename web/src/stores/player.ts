@@ -40,6 +40,7 @@ export interface Track {
   artist: string;
   album: string;
   streamUrl?: string;
+  fileLocation?: { source: string; path: string; name: string };
   coverArt?: string;
   duration: number;
   starred?: boolean;
@@ -255,6 +256,8 @@ export const usePlayerStore = defineStore("player", () => {
         if (starMutationId === id) return;
         const song = parseXmlAttrs(xml, "song")[0];
         if (song) {
+          current.value.artistId ||= song.artistId || undefined;
+          current.value.albumId ||= song.albumId || undefined;
           applyStarred(id, !!song.starred);
           return;
         }
@@ -1460,6 +1463,7 @@ export const usePlayerStore = defineStore("player", () => {
       id: t.id, title: t.title, artist: t.artist, album: t.album,
       ...(t.coverArt !== undefined ? { coverArt: t.coverArt } : {}),
       duration: t.duration,
+      ...(t.fileLocation ? { fileLocation: t.fileLocation } : {}),
       ...(t.libraryId ? { libraryId: t.libraryId } : {}),
       ...(t.starred ? { starred: true, ...(t.starredAt ? { starredAt: t.starredAt } : {}) } : {}),
       ...(t.artistId ? { artistId: t.artistId } : {}),

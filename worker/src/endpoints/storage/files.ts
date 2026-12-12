@@ -17,7 +17,6 @@ import { mcpPrincipal } from "../../mcp/context";
 import { Hono } from "hono";
 import { permissionMiddleware } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
-import { getSourceCredentials } from "../../adapters/index";
 import { createR2Adapter } from "../../adapters/r2";
 import { createWebDAVAdapter } from "../../adapters/webdav";
 import { urlAdapter } from "../../adapters/url";
@@ -133,9 +132,11 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     }
   }
 
-  const target = source === "r2"
-    ? await resolveR2UploadTarget(db, requestedPath, suffix, c.req.query("conflict"))
-    : await resolveUploadTarget(env, source, requestedPath, c.req.query("conflict"));
+  const webdav = source === "webdav" ? await uploadWebdavSource(db, c.req.query("sourceId")) : null;
+  if (source === "webdav" && !webdav) return c.json({ ok: false, error: "WebDAV source not found" }, 400);
+  const target = webdav
+    ? await resolveWebdavUploadTarget(webdav, requestedPath, c.req.query("conflict"))
+    : await resolveR2UploadTarget(db, requestedPath, suffix, c.req.query("conflict"));
   if ("error" in target) return c.json(target.error.body, target.error.status);
   const r2Key = target.key;
   const uploader = c.get("user");
@@ -164,9 +165,7 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     }
   }
 
-  const sourceId = source === "webdav"
-    ? (await db.prepare("SELECT id FROM storage_sources WHERE type = 'webdav' AND enabled = 1 LIMIT 1").first<{ id: string }>())?.id || "webdav"
-    : "r2-local";
+  const sourceId = webdav?.id ?? "r2-local";
   const storageUri = source === "webdav" ? `webdav://${sourceId}/${r2Key}` : stableR2Uri((target as R2UploadTarget).objectId, suffix);
   const previousEntry = source === "r2" ? (target as R2UploadTarget).previousEntry : null;
   const existingAudio = isAudio
@@ -176,8 +175,6 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
       : await db.prepare("SELECT id, master_id, storage_uri FROM song_instances WHERE storage_uri = ? AND source_type = 'original' LIMIT 1")
         .bind(storageUri).first<{ id: string; master_id: string; storage_uri: string }>()
     : null;
-  const webdavCreds = source === "webdav" ? await getSourceCredentials(db, "webdav", env) : null;
-  if (source === "webdav" && !webdavCreds) return c.json({ ok: false, error: "No WebDAV source configured" }, 400);
   const uploadNonce = isAudio ? crypto.randomUUID() : undefined;
   let pendingMarkerWritten = false;
   let uploadLease: UploadMetadataLease | null = null;
@@ -246,8 +243,8 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     }
   }
 
-  if (source === "webdav") {
-    const creds = webdavCreds!;
+  if (webdav) {
+    const creds = webdav;
     const fullUrl = `${creds.baseUrl.replace(/\/$/, "")}/${r2Key.split("/").map(encodeURIComponent).join("/")}`;
     let overflowed = false;
     let resp: Response;
@@ -277,7 +274,7 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
     }
     if (resp.status === 412) {
       if (uploadLease || orphanPathLease) await releaseUploadLock(false);
-      return c.json(uploadConflict(source, r2Key), 409);
+      return c.json(uploadConflict(source, r2Key, sourceId), 409);
     }
     if (!resp.ok) {
       if (uploadLease || orphanPathLease) await releaseUploadLock(false);
@@ -449,7 +446,7 @@ filesRoutes.post("/files/upload", permissionMiddleware("upload"), async (c) => {
 // Lets the client ask about a batch before it starts sending file bytes.
 filesRoutes.post("/files/upload-conflicts", permissionMiddleware("upload"), async (c) => {
   const env = c.env as Env;
-  const body = await c.req.json<{ source?: string; files?: Array<{ name?: string; path?: string }> }>();
+  const body = await c.req.json<{ source?: string; sourceId?: string; files?: Array<{ name?: string; path?: string }> }>();
   const source = body.source || "r2";
   if (!Array.isArray(body.files) || body.files.length === 0) {
     return c.json({ ok: false, error: "files must contain at least one item" }, 400);
@@ -458,17 +455,17 @@ filesRoutes.post("/files/upload-conflicts", permissionMiddleware("upload"), asyn
     return c.json({ ok: false, error: "Every file needs a name" }, 400);
   }
   try {
+    const webdav = source === "webdav" ? await uploadWebdavSource(env.DB, body.sourceId) : null;
+    if (source !== "r2" && !webdav) return c.json({ ok: false, error: "Upload source not found" }, 400);
     const items = await Promise.all(body.files.map(async (file) => {
       const path = normalizeUploadPath(file.path || "");
       if (path === null || !isSafeUploadName(file.name!)) throw new Error("Invalid upload path or name");
       const key = `${path ? `${path}/` : ""}${file.name}`;
-      const exists = source === "r2"
-        ? !!await findR2EntryByPath(env.DB, key)
-        : await doesUploadTargetExist(env, source, key);
+      const exists = webdav ? await webdavTargetExists(webdav, key) : !!await findR2EntryByPath(env.DB, key);
       return {
         name: file.name,
         key,
-        storageUri: source === "webdav" ? `webdav://webdav/${key}` : `r2://${key}`,
+        storageUri: webdav ? `webdav://${webdav.id}/${key}` : `r2://${key}`,
         conflict: exists,
       };
     }));
@@ -691,13 +688,13 @@ async function resolveR2UploadTarget(
   }
 }
 
-async function resolveUploadTarget(env: Env, source: string, requestedKey: string, requestedPolicy: string | undefined): Promise<UploadTarget | { error: { status: 400 | 409 | 502; body: Record<string, unknown> } }> {
+async function resolveWebdavUploadTarget(webdav: WebdavUploadSource, requestedKey: string, requestedPolicy: string | undefined): Promise<UploadTarget | { error: { status: 400 | 409 | 502; body: Record<string, unknown> } }> {
   const policy = requestedPolicy === "overwrite" || requestedPolicy === "rename" ? requestedPolicy : "error";
   if (requestedPolicy && policy === "error" && requestedPolicy !== "error") {
     return { error: { status: 400, body: { ok: false, error: "Invalid conflict policy", conflict: { requestedKey, policies: ["error", "overwrite", "rename"] } } } };
   }
   try {
-    if (!await doesUploadTargetExist(env, source, requestedKey)) return { key: requestedKey, policy, existed: false, requestedKey };
+    if (!await webdavTargetExists(webdav, requestedKey)) return { key: requestedKey, policy, existed: false, requestedKey };
     if (policy === "overwrite") return { key: requestedKey, policy, existed: true, requestedKey };
     if (policy === "rename") {
       const dot = requestedKey.lastIndexOf(".");
@@ -705,20 +702,26 @@ async function resolveUploadTarget(env: Env, source: string, requestedKey: strin
       const extension = base === requestedKey ? "" : requestedKey.slice(dot);
       for (let n = 1; n <= MAX_RENAME_ATTEMPTS; n++) {
         const key = `${base} (${n})${extension}`;
-        if (!await doesUploadTargetExist(env, source, key)) return { key, policy, existed: true, requestedKey };
+        if (!await webdavTargetExists(webdav, key)) return { key, policy, existed: true, requestedKey };
       }
       return { error: { status: 409, body: { ok: false, error: "No available renamed path", conflict: { requestedKey, policies: ["reject", "overwrite", "rename"] } } } };
     }
-    return { error: { status: 409, body: uploadConflict(source, requestedKey) } };
+    return { error: { status: 409, body: uploadConflict("webdav", requestedKey, webdav.id) } };
   } catch (error) {
     return { error: { status: 502, body: { ok: false, error: error instanceof Error ? error.message : String(error) } } };
   }
 }
 
-async function doesUploadTargetExist(env: Env, source: string, key: string): Promise<boolean> {
-  if (source !== "webdav") return Boolean(await env.MUSIC_BUCKET.head(key));
-  const creds = await getSourceCredentials(env.DB, "webdav", env);
-  if (!creds) throw new Error("No WebDAV source configured");
+interface WebdavUploadSource { id: string; baseUrl: string; username: string; password: string }
+
+async function uploadWebdavSource(db: D1Database, id?: string): Promise<WebdavUploadSource | null> {
+  const row = await db.prepare(
+    "SELECT id, base_url, username, password, root_path FROM storage_sources WHERE type = 'webdav' AND enabled = 1 AND (? IS NULL OR id = ?) LIMIT 1",
+  ).bind(id ?? null, id ?? null).first<SourceRow>();
+  return row && { id: row.id, baseUrl: srcBaseUrl(row), username: row.username || "", password: row.password || "" };
+}
+
+async function webdavTargetExists(creds: WebdavUploadSource, key: string): Promise<boolean> {
   const url = `${creds.baseUrl.replace(/\/$/, "")}/${key.split("/").map(encodeURIComponent).join("/")}`;
   const response = await fetch(url, { method: "HEAD", headers: { Authorization: `Basic ${btoa(`${creds.username}:${creds.password}`)}` } });
   if (response.status === 404) return false;
@@ -726,13 +729,13 @@ async function doesUploadTargetExist(env: Env, source: string, key: string): Pro
   throw new Error(`WebDAV conflict check failed: ${response.status}`);
 }
 
-function uploadConflict(source: string, requestedKey: string): Record<string, unknown> {
+function uploadConflict(source: string, requestedKey: string, sourceId?: string): Record<string, unknown> {
   return {
     ok: false,
     error: "File already exists",
     conflict: {
       requestedKey,
-      storageUri: source === "webdav" ? `webdav://webdav/${requestedKey}` : `r2://${requestedKey}`,
+      storageUri: source === "webdav" ? `webdav://${sourceId}/${requestedKey}` : `r2://${requestedKey}`,
       policies: ["error", "overwrite", "rename"],
     },
   };

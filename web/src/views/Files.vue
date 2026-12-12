@@ -6,6 +6,8 @@ import type { CSSProperties } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useAuth, parseXmlAttrs, formatSize } from "../api";
+import DestinationPath from "../components/DestinationPath.vue";
+import { droppedFiles } from "../lib/dropFiles";
 import { mapConcurrent } from "../lib/concurrency";
 import { audioKindAtIndex, classifyUploadItems, ENCRYPTED_AUDIO_EXTENSIONS, isUploadIncluded, normalizeAudioOrder, suffixOf, uploadPathFor, type UploadItem } from "../lib/uploadQueue";
 import { convertEncryptedFile, LocalFileConversionError } from "../lib/localAudioConvert";
@@ -52,6 +54,7 @@ const fileSortDirection = ref<FileSortDirection>("asc");
 const foldersFirst = ref(true);
 
 const showUpload = ref(false);
+const uploadPanel = ref<HTMLElement | null>(null);
 const uploadInput = ref<HTMLInputElement | null>(null);
 const syncUploadInput = ref<HTMLInputElement | null>(null);
 interface LocalConversionState {
@@ -69,6 +72,8 @@ const uploadProgressList = ref<number[]>([]); // 0-100 per file; -1 = failed, -2
 const uploadDoneCount = ref(0);
 const uploadFailedNames = ref<string[]>([]);
 const uploadBusy = ref(false);
+const dropReading = ref(false);
+const draggingFiles = ref(false);
 const conversionBusy = ref(false);
 const uploadMsg = ref("");
 const uploadErr = ref(false);
@@ -108,9 +113,13 @@ const opQueue = ref<Array<{ kind: "file" | "dir"; name: string; key: string; sta
 const OP_CONCURRENCY = 3;
 interface DestNode { name: string; path: string; children: DestNode[] | null; expanded: boolean; loading: boolean }
 const destTreeRoot = ref<DestNode | null>(null);
+const destTreeElement = ref<HTMLElement | null>(null);
+const destTreeWorking = ref(false);
+let destTreeGeneration = 0;
 const opDestSelected = ref("");
 const treeNewFolderName = ref("");
 const treeNewFolderBusy = ref(false);
+const destLocked = computed(() => opBusy.value || destTreeWorking.value || treeNewFolderBusy.value);
 const deleteConfirmModal = ref<{ files: FileEntry[]; dirs: string[]; base: string } | null>(null);
 
 const newFolderModal = ref(false);
@@ -307,11 +316,6 @@ function isEncryptedUploadIncluded(item: LocalUploadItem) {
     (encryptedUploadKind(item) !== "variant" || includeVariants.value);
 }
 
-function uploadObjectKey(file: File, item: LocalUploadItem) {
-  const targetPath = (uploadPathFor(path.value, item) || "").replace(/\/+$/, "");
-  return `${targetPath ? `${targetPath}/` : ""}${file.name}`;
-}
-
 function askUploadConflict(files: UploadConflictEntry[]): Promise<UploadConflictChoice> {
   if (uploadConflictPromise) {
     const known = new Set(uploadConflictModal.value?.files.map((file) => file.key) || []);
@@ -331,21 +335,79 @@ function chooseUploadConflict(choice: UploadConflictChoice) {
   resolve?.(choice);
 }
 
-function onUploadFile(e: Event) {
-  const target = e.target as HTMLInputElement;
-  if (!target.files?.length) return;
+function setUploadFiles(files: File[], append = false) {
+  if (!files.length || uploadBusy.value) return;
+  const previous = append ? uploadQueue.value : [];
+  const pending = new Map(previous.map(item => [item.file.webkitRelativePath || item.file.name, item.file]));
+  const excluded = new Set(previous.filter(item => !item.selected).map(item => item.file));
+  for (const file of files) pending.set(file.webkitRelativePath || file.name, file);
   uploadErr.value = false;
   uploadMsg.value = "";
-  uploadQueue.value = normalizeAudioOrder(classifyUploadItems(Array.from(target.files)).map((item) => (
+  uploadQueue.value = normalizeAudioOrder(classifyUploadItems([...pending.values()]).map((item) => (
     item.kind === "encrypted"
       ? { ...item, selected: true, conversion: { sourceName: item.file.name, status: "pending", progress: 0 } }
-      : item
+      : { ...item, selected: !excluded.has(item.file) }
   )));
   uploadProgressList.value = uploadQueue.value.map(() => 0);
 }
 
+function onUploadFile(e: Event) {
+  const target = e.target as HTMLInputElement;
+  if (target.files?.length && !dropReading.value) setUploadFiles(Array.from(target.files));
+}
+
+function hasDraggedFiles(event: DragEvent) {
+  return !event.defaultPrevented && !(event.target instanceof Element && event.target.closest(".modal-backdrop")) &&
+    Array.from(event.dataTransfer?.types || []).includes("Files");
+}
+
+function onDragOver(event: DragEvent) {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = canUpload.value && !uploadBusy.value && !dropReading.value ? "copy" : "none";
+  draggingFiles.value = true;
+}
+
+function onDragLeave(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) draggingFiles.value = false;
+}
+
+async function onDrop(event: DragEvent) {
+  draggingFiles.value = false;
+  if (!event.dataTransfer || !hasDraggedFiles(event)) return;
+  event.preventDefault();
+  if (!canUpload.value || uploadBusy.value || dropReading.value) {
+    showToast(t(!canUpload.value ? "files.dropNoPermission" : "files.dropBusy"), "error");
+    return;
+  }
+  const source = currentSource.value;
+  const destination = path.value;
+  dropReading.value = true;
+  try {
+    const files = await droppedFiles(event.dataTransfer);
+    if (source !== currentSource.value || destination !== path.value || !canUpload.value) {
+      showToast(t("files.dropDestinationChanged"), "error");
+    } else if (!files.length) {
+      showToast(t("files.dropEmpty"), "error");
+    } else {
+      setUploadFiles(files, true);
+      showUpload.value = true;
+      await nextTick();
+      uploadPanel.value?.scrollIntoView({ block: "start" });
+      showToast(t("files.dropReady", { n: uploadQueue.value.length }));
+    }
+  } catch {
+    showToast(t("files.dropFailed"), "error");
+  } finally {
+    dropReading.value = false;
+  }
+}
+
 async function doUpload() {
-  if (uploadBusy.value) return;
+  if (uploadBusy.value || dropReading.value) return;
+  const target = uploadTarget.value;
+  const sourceId = target === "webdav" ? currentSource.value : undefined;
+  const directory = path.value;
   const ready = activeUploadItems.value;
   const encrypted = uploadQueue.value.filter(isEncryptedUploadIncluded);
   if (!ready.length && !encrypted.length) { uploadMsg.value = t("files.selectFileFirst"); uploadErr.value = true; return; }
@@ -364,10 +426,10 @@ async function doUpload() {
   let conflictChoice: UploadConflictChoice | null = null;
   try {
     const knownConflicts = ready.length > 0
-      ? await checkUploadConflicts(uploadTarget.value, ready.map((item) => ({
-        name: item.file.name,
-        path: uploadPathFor(path.value, item),
-      })))
+      ? await checkUploadConflicts(target, ready.map((item) => ({
+        name: item.uploadName || item.file.name,
+        path: uploadPathFor(directory, item),
+      })), sourceId)
       : { items: [], conflicts: [] };
     let readyToUpload = ready;
     if (knownConflicts.conflicts.length > 0) {
@@ -380,7 +442,7 @@ async function doUpload() {
       if (conflictChoice === "skip") {
         const conflictKeys = new Set(knownConflicts.conflicts.map((entry) => entry.key));
         readyToUpload = ready.filter((item) => {
-          if (!conflictKeys.has(uploadObjectKey(item.file, item))) return true;
+          if (!conflictKeys.has(joinPath(uploadPathFor(directory, item) || "", item.uploadName || item.file.name))) return true;
           uploadProgressList.value[uploadQueue.value.indexOf(item)] = -2;
           uploadSkippedCount++;
           return false;
@@ -395,7 +457,7 @@ async function doUpload() {
         return null;
       }
       if (conflictChoice === "overwrite" || conflictChoice === "rename") return conflictChoice;
-      const checked = await checkUploadConflicts(uploadTarget.value, [{ name: file.name, path: uploadPathFor(path.value, item) }]);
+      const checked = await checkUploadConflicts(target, [{ name: file.name, path: uploadPathFor(directory, item) }], sourceId);
       if (checked.conflicts.length === 0) return "error";
       if (conflictChoice === null) conflictChoice = await askUploadConflict(checked.conflicts);
       if (conflictChoice === "cancel") uploadCancelled = true;
@@ -407,10 +469,27 @@ async function doUpload() {
       return conflictChoice;
     };
 
+    const uploadFolders = new Map<string, Promise<string>>();
+    async function ensureUploadFolder(relativeDir: string) {
+      if (!sourceId || !relativeDir) return;
+      let path = directory;
+      for (const segment of relativeDir.split("/")) {
+        path = joinPath(path, segment);
+        let request = uploadFolders.get(path);
+        if (!request) {
+          request = storagePost("files/mkdir", { source: sourceId, path });
+          uploadFolders.set(path, request);
+        }
+        if (!JSON.parse(await request).ok) throw new Error(t("files.folderCreateFailed"));
+      }
+    }
+
     const uploadOne = async (item: LocalUploadItem, index: number, file: File, kind: UploadItem["kind"], policy: "error" | "overwrite" | "rename"): Promise<boolean> => {
       uploadMsg.value = t("files.uploadingFile", { current: uploadDoneCount.value + uploadFailedNames.value.length + uploadSkippedCount + 1, total });
       try {
-        const raw = await uploadFile(file, uploadTarget.value, uploadPathFor(path.value, item), {
+        await ensureUploadFolder(item.relativeDir);
+        const raw = await uploadFile(file, target, uploadPathFor(directory, item), {
+          sourceId,
           profiles: kind === "audio" || kind === "variant" ? preTranscodeProfiles.value : undefined,
           conflict: policy,
           metadataMode: kind === "audio" || kind === "variant" ? "direct" : undefined,
@@ -493,7 +572,8 @@ async function doUpload() {
       conversionBytes: ({ item }) => item.file.size,
       uploadReady: async ({ item, index }) => {
         const policy = conflictChoice === "overwrite" || conflictChoice === "rename" ? conflictChoice : "error";
-        await uploadOne(item, index, item.file, item.kind, policy);
+        const file = item.uploadName ? new File([item.file], item.uploadName, { type: item.file.type }) : item.file;
+        await uploadOne(item, index, file, item.kind, policy);
       },
       convert: async ({ item }) => {
         item.conversion = { ...item.conversion!, status: "converting", progress: 1 };
@@ -601,7 +681,7 @@ function joinPath(dir: string, name: string): string {
 }
 
 async function confirmCrossOp() {
-  if (!crossCopyModal.value) return;
+  if (!crossCopyModal.value || crossCopyBusy.value || sameCrossDestination.value) return;
   const targets = crossCopyModal.value.files;
   crossCopyBusy.value = true;
   crossCopyQueue.value = targets.map((file) => ({ file, status: "pending" }));
@@ -751,12 +831,15 @@ function openBatchMoveModal() {
 function resetOpModal() {
   opModal.value = null;
   opQueue.value = [];
+  destTreeGeneration++;
   destTreeRoot.value = null;
+  destTreeWorking.value = false;
   treeNewFolderName.value = "";
 }
 // Backdrop / Escape / Cancel only — see resetCrossModal above.
 function closeOpModal() {
   if (opBusy.value) return;
+  if (treeNewFolderBusy.value) return;
   resetOpModal();
 }
 
@@ -782,22 +865,31 @@ async function loadDestChildren(node: DestNode) {
   try {
     const children = await fetchDestDirs(node.path);
     if (children === null) {
-      node.children = node.children || [];
       showToast(t("files.treeLoadFailed"), "error");
-      return;
+      return false;
     }
     node.children = children;
+    return true;
   } finally {
     node.loading = false;
   }
 }
 
 async function toggleDestNode(node: DestNode) {
-  if (!node.expanded && node.children === null) await loadDestChildren(node);
-  node.expanded = !node.expanded;
+  if (opBusy.value || destTreeWorking.value || node.loading) return;
+  const generation = destTreeGeneration;
+  destTreeWorking.value = true;
+  try {
+    if (!node.expanded && node.children === null && !await loadDestChildren(node)) return;
+    if (generation === destTreeGeneration) node.expanded = !node.expanded;
+  } finally {
+    if (generation === destTreeGeneration) destTreeWorking.value = false;
+  }
 }
 
 async function initDestTree() {
+  const generation = ++destTreeGeneration;
+  destTreeWorking.value = true;
   const root: DestNode = { name: "", path: "", children: null, expanded: true, loading: false };
   destTreeRoot.value = root;
   opDestSelected.value = path.value;
@@ -815,6 +907,8 @@ async function initDestTree() {
   const levels = ["", ...segs.map((_, i) => segs.slice(0, i + 1).join("/"))];
   node.loading = true;
   const listings = await Promise.all(levels.map(fetchDestDirs));
+  if (generation !== destTreeGeneration) return;
+  destTreeWorking.value = false;
   node.loading = false;
   if (listings.some((l) => l === null)) showToast(t("files.treeLoadFailed"), "error");
   for (let i = 0; i < levels.length; i++) {
@@ -828,7 +922,39 @@ async function initDestTree() {
     if (!next) break;
     node = next;
   }
+  if (node.path === opDestSelected.value) await scrollToDestination();
 }
+
+async function scrollToDestination() {
+  await nextTick();
+  destTreeElement.value?.querySelector<HTMLElement>(".dest-tree-row.selected")?.scrollIntoView({ block: "nearest" });
+}
+
+async function selectDestPath(target: string) {
+  if (destLocked.value || !destTreeRoot.value) return;
+  const generation = destTreeGeneration;
+  destTreeWorking.value = true;
+  try {
+    let node = destTreeRoot.value;
+    for (const segment of target ? target.split("/") : []) {
+      if (node.children === null && !await loadDestChildren(node)) return;
+      if (generation !== destTreeGeneration) return;
+      node.expanded = true;
+      const child = node.children?.find((item) => item.name === segment);
+      if (!child) { showToast(t("files.treeLoadFailed"), "error"); return; }
+      node = child;
+    }
+    if (generation !== destTreeGeneration) return;
+    node.expanded = node.children !== null;
+    opDestSelected.value = target;
+    await scrollToDestination();
+  } finally {
+    if (generation === destTreeGeneration) destTreeWorking.value = false;
+  }
+}
+
+const sameOpDestination = computed(() => !!opModal.value && opDestSelected.value === opModal.value.base);
+const sameCrossDestination = computed(() => crossCopyDestSource.value === currentSource.value && routePath(crossCopyDestPath.value) === path.value);
 
 const destTreeRows = computed(() => {
   const rows: Array<{ node: DestNode; depth: number }> = [];
@@ -888,7 +1014,7 @@ const opTitleName = computed(() => {
 });
 
 async function confirmOp() {
-  if (!opModal.value || destInsideSelectedDir.value) return;
+  if (!opModal.value || destLocked.value || destInsideSelectedDir.value || sameOpDestination.value) return;
   const { files: fileTargets, dirs: dirTargets, mode, base } = opModal.value;
   const destDir = opDestSelected.value.replace(/\/$/, "");
   opBusy.value = true;
@@ -1058,16 +1184,15 @@ function toTrack(song: Record<string, string>): Track {
 
 function toFileTrack(f: FileEntry): Track {
   const title = f.name.replace(/\.[^.]+$/, "");
+  const fileLocation = { source: currentSource.value, path: joinPath(path.value, f.name), name: f.name };
   return {
     id: `file:${f.uri}`,
     title,
     artist: "",
     album: "",
     duration: 0,
-    streamUrl: restUrl("streamFile", {
-      source: currentSource.value,
-      path: joinPath(path.value, f.name),
-    }),
+    fileLocation,
+    streamUrl: restUrl("streamFile", { source: fileLocation.source, path: fileLocation.path }),
   };
 }
 
@@ -1075,7 +1200,7 @@ async function resolveFileTrack(f: FileEntry): Promise<Partial<Track> | null> {
   const text = await storageFetch("files/resolve", { uri: f.uri });
   const data = JSON.parse(text) as {
     ok?: boolean;
-    song?: { id?: string; title?: string; artist?: string | null; album?: string | null; coverArt?: string | null; duration?: number | null };
+    song?: { id?: string; title?: string; artist?: string | null; album?: string | null; artistId?: string | null; albumId?: string | null; coverArt?: string | null; duration?: number | null };
   };
   if (!data.ok || !data.song?.id) return null;
   return {
@@ -1083,7 +1208,9 @@ async function resolveFileTrack(f: FileEntry): Promise<Partial<Track> | null> {
     title: data.song.title || f.name.replace(/\.[^.]+$/, ""),
     artist: data.song.artist || "",
     album: data.song.album || "",
-    coverArt: data.song.coverArt || undefined,
+    artistId: data.song.artistId || undefined,
+    albumId: data.song.albumId || undefined,
+    coverArt: data.song.coverArt || data.song.id,
     duration: data.song.duration || 0,
   };
 }
@@ -1155,8 +1282,8 @@ async function revealRequestedFile() {
     const target = files.value.find((item) => item.name === locateFileName.value);
     if (target && isR2.value && canDeleteFiles.value) openDeleteConfirm(target);
     deleteLocatedFile.value = false;
-    void router.replace({ query: { ...route.query, delete: undefined } });
   }
+  void router.replace({ query: { ...route.query, file: undefined, delete: undefined } });
   locateFileName.value = "";
   setTimeout(() => row.classList.remove("file-row-located"), 1800);
 }
@@ -1561,7 +1688,9 @@ onMounted(async () => {
 watch(
   () => [route.query.source, route.query.path, route.query.file, route.query.delete] as const,
   async ([source, requestedPath, fileName, deleteFlag], previous) => {
-    if (!previous) return;
+    if (!previous || route.path !== "/files") return;
+    if (previous[2] && !fileName && source === previous[0] && requestedPath === previous[1]) return;
+    clearSelection();
     currentSource.value = typeof source === "string" && source ? source : "r2";
     path.value = routePath(requestedPath);
     locateFileName.value = typeof fileName === "string" ? fileName : "";
@@ -1579,7 +1708,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="files-page">
+  <div class="files-page" @dragenter="onDragOver" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+    <div v-if="draggingFiles || dropReading" class="drop-overlay" role="status">{{ t(!canUpload ? "files.dropNoPermission" : uploadBusy ? "files.dropBusy" : dropReading ? "common.loading" : "files.dropHint") }}</div>
     <div class="page-header">
       <div>
         <div class="mono-label">{{ t("files.label") }}</div>
@@ -1614,7 +1744,7 @@ onBeforeUnmount(() => {
       >{{ s.name || `${s.type.toUpperCase()} · ${shortUrl(s.baseUrl)}` }}</button>
     </div>
 
-    <div v-if="showUpload && canUpload" class="card upload-panel">
+    <div v-if="showUpload && canUpload" ref="uploadPanel" class="card upload-panel">
       <div class="card-header"><span class="card-title">{{ t("files.uploadFile") }}</span></div>
       <div class="form-row">
         <div class="form-group" style="flex:1">
@@ -1624,17 +1754,17 @@ onBeforeUnmount(() => {
         <div class="form-group" style="flex:2">
           <label class="form-label">{{ t("files.file") }}</label>
           <div class="upload-file-row">
-            <input ref="uploadInput" type="file" multiple :accept="uploadAccept" class="form-input" :disabled="uploadBusy" @change="onUploadFile" />
+            <input ref="uploadInput" type="file" multiple :accept="uploadAccept" class="form-input" :disabled="uploadBusy || dropReading" @change="onUploadFile" />
             <FluentSelect v-if="canSelectAllFiles" :model-value="uploadAcceptMode" class="form-input upload-type-select" :aria-label="t('files.fileTypeFilter')" :options="[{ value: 'music', label: t('files.fileTypeMusic') }, { value: 'all', label: t('files.fileTypeAll') }]" @update:model-value="uploadAcceptMode = $event as 'music' | 'all'" />
           </div>
         </div>
-        <button class="btn-primary" :disabled="(!activeUploadItems.length && !uploadQueue.some(isEncryptedUploadIncluded)) || uploadBusy" @click="doUpload">
+        <button class="btn-primary" :disabled="(!activeUploadItems.length && !uploadQueue.some(isEncryptedUploadIncluded)) || uploadBusy || dropReading" @click="doUpload">
           {{ conversionBusy ? t("files.localConvert.converting") : uploadBusy ? t("files.uploading") : t("files.uploadBtn") }}
         </button>
       </div>
       <div class="sync-upload-row">
         <input ref="syncUploadInput" type="file" multiple webkitdirectory :accept="uploadAccept" class="sync-upload-input" @change="onUploadFile" />
-        <button type="button" class="btn-secondary" :disabled="uploadBusy" @click="syncUploadInput?.click()">{{ t("files.syncUpload") }}</button>
+        <button type="button" class="btn-secondary" :disabled="uploadBusy || dropReading" @click="syncUploadInput?.click()">{{ t("files.syncUpload") }}</button>
         <span class="upload-options-hint">{{ t("files.syncUploadHint") }}</span>
       </div>
       <div class="upload-options-row">
@@ -1674,12 +1804,13 @@ onBeforeUnmount(() => {
           <span class="upload-queue-file">
             <span class="upload-queue-name">
               <template v-if="item.conversion?.outputName">{{ item.conversion.sourceName }} → {{ item.conversion.outputName }}</template>
+              <template v-else-if="item.uploadName">{{ item.file.name }} → {{ item.uploadName }}</template>
               <template v-else>{{ item.file.name }}</template>
             </span>
             <span v-if="item.conversion?.status === 'failed'" class="upload-conversion-error">{{ item.conversion.error }}</span>
           </span>
           <span class="upload-kind">{{ uploadKindLabel(item.kind) }}</span>
-          <span v-if="item.kind === 'lyrics' || item.kind === 'variant'" class="upload-pair">{{ item.stem }}</span>
+          <span v-if="item.kind === 'variant'" class="upload-pair">{{ item.stem }}</span>
           <div class="upload-queue-bar">
             <div
               class="upload-queue-fill"
@@ -1901,36 +2032,41 @@ onBeforeUnmount(() => {
           {{ opTargetCount === 1 ? opTitleName : t("files.nItems", { n: opTargetCount }) }}
         </div>
         <div class="form-group" style="margin-top:0.75rem">
-          <label class="form-label">{{ t("files.destFolder") }}</label>
-          <div class="dest-tree">
+          <div class="dest-heading">
+            <label class="form-label">{{ t("files.destFolder") }}</label>
+            <button type="button" class="btn-secondary" :disabled="destLocked" @click="selectDestPath(opModal.base)">{{ t("files.locateCurrent") }}</button>
+          </div>
+          <div ref="destTreeElement" class="dest-tree">
             <div v-if="!destTreeRows.length" class="dest-tree-loading">{{ t("common.loading") }}</div>
             <div
               v-for="row in destTreeRows"
               :key="row.node.path || '/'"
-              :class="['dest-tree-row', { selected: opDestSelected === row.node.path }]"
+              :class="['dest-tree-row', { selected: opDestSelected === row.node.path, disabled: destLocked }]"
               :style="{ paddingLeft: (0.4 + row.depth * 1.1) + 'rem' }"
-              @click="opDestSelected = row.node.path"
             >
-              <button class="dest-tree-caret" :disabled="opBusy" @click.stop="toggleDestNode(row.node)">
+              <button type="button" class="dest-tree-caret" :aria-label="row.node.name || t('files.root')" :aria-expanded="row.node.expanded" :disabled="destLocked || row.node.loading" @click.stop="toggleDestNode(row.node)">
                 <Icon :name="row.node.loading ? 'refresh' : row.node.expanded ? 'down' : 'right'" />
               </button>
-              <span class="dest-tree-name">{{ row.node.path === "" ? t("files.root") : row.node.name }}</span>
+              <button type="button" class="dest-tree-name" :disabled="destLocked" :aria-pressed="opDestSelected === row.node.path" @click="opDestSelected = row.node.path">
+                {{ row.node.path === "" ? t("files.root") : row.node.name }}
+              </button>
             </div>
           </div>
-          <div class="dest-selected">{{ t("files.destPath") }}: /{{ opDestSelected }}</div>
+          <DestinationPath :path="opDestSelected" :disabled="destLocked" @select="selectDestPath" />
+          <p v-if="sameOpDestination" class="dest-warning">{{ t("files.destSameFolder") }}</p>
           <p v-if="destInsideSelectedDir" class="dest-warning">{{ t("files.destInsideSelf") }}</p>
           <div class="dest-newfolder">
             <input
               v-model="treeNewFolderName"
               class="form-input"
               :placeholder="t('files.folderNamePlaceholder')"
-              :disabled="opBusy || treeNewFolderBusy"
+              :disabled="destLocked"
               @keydown.enter="createFolderInTree"
               @keydown.escape="closeOpModal"
             />
             <button
               class="btn-secondary"
-              :disabled="opBusy || treeNewFolderBusy || !treeNewFolderName.trim()"
+              :disabled="destLocked || !treeNewFolderName.trim()"
               @click="createFolderInTree"
             >{{ t("files.newFolderHere") }}</button>
           </div>
@@ -1951,7 +2087,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="modal-actions">
           <button class="btn-secondary" :disabled="opBusy" @click="closeOpModal">{{ t("common.cancel") }}</button>
-          <button class="btn-primary" :disabled="opBusy || destInsideSelectedDir" @click="confirmOp">{{ opModal.mode === "move" ? t("files.move") : t("files.copy") }}</button>
+          <button class="btn-primary" :disabled="destLocked || destInsideSelectedDir || sameOpDestination" @click="confirmOp">{{ opModal.mode === "move" ? t("files.move") : t("files.copy") }}</button>
         </div>
         <div class="corner corner-tl"></div>
         <div class="corner corner-br"></div>
@@ -2012,7 +2148,10 @@ onBeforeUnmount(() => {
           <FluentSelect v-model="crossCopyDestSource" class="form-input" :aria-label="t('files.source')" :disabled="crossCopyBusy" :options="[{ value: 'r2', label: t('files.localR2') }, ...sources.map(source => ({ value: source.id, label: source.name || source.id }))]" />
         </div>
         <div class="form-group" style="margin-top:0.75rem">
-          <label class="form-label">{{ t("files.crossCopyDestDir") }}</label>
+          <div class="dest-heading">
+            <label class="form-label">{{ t("files.crossCopyDestDir") }}</label>
+            <button type="button" class="btn-secondary" :disabled="crossCopyBusy" @click="crossCopyDestPath = path">{{ t("files.locateCurrent") }}</button>
+          </div>
           <input
             v-model="crossCopyDestPath"
             class="form-input"
@@ -2022,6 +2161,8 @@ onBeforeUnmount(() => {
             @keydown.escape="closeCrossModal"
           />
           <span class="field-hint">{{ t("files.crossCopyDestDirHint") }}</span>
+          <DestinationPath :path="crossCopyDestPath" :disabled="crossCopyBusy" @select="crossCopyDestPath = $event" />
+          <p v-if="sameCrossDestination" class="dest-warning">{{ t("files.destSameFolder") }}</p>
         </div>
 
         <!-- Per-file queue + overall progress bar — bytes are copied server-side
@@ -2052,7 +2193,7 @@ onBeforeUnmount(() => {
 
         <div class="modal-actions">
           <button class="btn-secondary" :disabled="crossCopyBusy" @click="closeCrossModal">{{ t("common.cancel") }}</button>
-          <button class="btn-primary" :disabled="crossCopyBusy" @click="confirmCrossOp">{{ t("files.crossCopyBtn") }}</button>
+          <button class="btn-primary" :disabled="crossCopyBusy || sameCrossDestination" @click="confirmCrossOp">{{ t("files.crossCopyBtn") }}</button>
         </div>
         <div class="corner corner-tl"></div>
         <div class="corner corner-br"></div>
@@ -2385,6 +2526,10 @@ onBeforeUnmount(() => {
 .select-all-count { margin-left: auto; font-size: var(--fs-xs); color: var(--color-accent-primary); }
 
 /* Destination folder tree in the move/copy modal */
+.dest-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.dest-heading .form-label { margin: 0; }
+.dest-heading button { font-size: var(--fs-sm); padding: .3rem .55rem; }
+.dest-tree-row.disabled { cursor: default; }
 .dest-tree {
   max-height: 240px;
   overflow-y: auto;
@@ -2415,18 +2560,11 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 .dest-tree-caret:hover { color: var(--color-text-primary); }
-.dest-tree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-tree-name { flex: 1; border: none; background: transparent; padding: 0; color: inherit; text-align: left; font: inherit; cursor: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dest-tree-loading {
   padding: 0.75rem; text-align: center;
   font-family: var(--font-mono); font-size: var(--fs-sm);
   color: var(--color-text-muted);
-}
-.dest-selected {
-  margin-top: 0.4rem;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--color-accent-primary);
-  word-break: break-all;
 }
 .dest-warning {
   margin: 0.3rem 0 0;
@@ -2479,6 +2617,9 @@ onBeforeUnmount(() => {
 .cross-queue-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
 .cross-queue-error { color: var(--color-status-error); font-size: var(--fs-xs); }
 
+.files-page { min-height: 65vh; }
+.drop-overlay { position: fixed; inset: var(--nav-h) 0 var(--player-h) var(--sidebar-w); z-index: 80; display: grid; place-items: center; pointer-events: none; background: var(--color-accent-dim); border: 2px dashed var(--color-accent-primary); color: var(--color-text-primary); font-weight: 600; text-align: center; }
+@media (max-width: 960px) { .drop-overlay { left: 0; } }
 .file-browser {
   margin: 0 -1.75rem;
   border-top: 1px solid var(--color-border-subtle);

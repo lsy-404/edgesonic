@@ -388,7 +388,7 @@ export async function asyncScanSource(
   // sibling .lrc sidecars after the row flush. We deliberately scope sidecar
   // import to new rows only: a re-scan of an unchanged file implies the
   // lyrics are already in D1 (or were absent the first time and still are).
-  const newInserts: Array<{ uri: string; masterId: string }> = [];
+  const newInserts: Array<{ uri: string; masterId: string; path: string }> = [];
   try {
     const { entries, complete } = await listWebdav(src);
     await syncScannedVideos(db, src.id, "webdav", entries.filter((entry) => !entry.isDir), complete,
@@ -550,7 +550,7 @@ export async function asyncScanSource(
         ),
       );
       added++;
-      newInserts.push({ uri, masterId });
+      newInserts.push({ uri, masterId, path: file.path });
       if (dispatchToWorkerPool) {
         dispatchTargets.push({ instanceId, uri, suffix: extOf(file.path), size: file.size });
       }
@@ -625,9 +625,21 @@ export async function asyncScanSource(
     // legacy test scaffolds — simply skip this pass). The flush above
     // guarantees the song_masters row exists by the time we write lyrics.
     if (env && newInserts.length > 0) {
+      const byFolder = new Map<string, string[]>();
+      for (const entry of entries) {
+        if (entry.isDir) continue;
+        const index = entry.path.lastIndexOf("/") + 1;
+        const directory = entry.path.slice(0, index);
+        const names = byFolder.get(directory) || [];
+        names.push(entry.path.slice(index));
+        byFolder.set(directory, names);
+      }
       for (const ins of newInserts) {
         try {
-          await importLrcOnScan(db, env, ins.uri, ins.masterId);
+          const names = byFolder.get(ins.path.slice(0, ins.path.lastIndexOf("/") + 1));
+          if (names?.some(name => /\.(lrc|ttml|elrc|krc)$/i.test(name))) {
+            await importLrcOnScan(db, env, ins.uri, ins.masterId, names);
+          }
         } catch (e) {
           console.error(`[scan ${jobId}] importLrcOnScan failed for ${ins.uri}:`, e);
         }

@@ -592,6 +592,15 @@
     "emptyQuery": "请先输入查询词。"
   },
   "files": {
+    "locateCurrent": "定位到当前位置",
+    "destSameFolder": "请选择其他目标文件夹。",
+    "dropHint": "松开即可将文件或文件夹加入上传队列",
+    "dropNoPermission": "没有上传权限。",
+    "dropBusy": "请等待当前上传或文件读取完成。",
+    "dropDestinationChanged": "读取文件期间目标已更改，请重新拖放。",
+    "dropEmpty": "拖放的内容中没有文件。",
+    "dropFailed": "无法读取拖放的文件。",
+    "dropReady": "上传队列中有 {n} 个文件，请确认后上传。",
     "label": "// 管理",
     "title": "文件浏览器",
     "upload": "+ 上传",

@@ -6,13 +6,17 @@ import { useI18n } from "vue-i18n";
 import { FluentScrollViewer, type FluentScrollViewerHandle } from "@platform-kit/fluent/vue";
 import { usePlayerStore } from "../stores/player";
 import { useAuth } from "../api";
+import { useDetailStore } from "../stores/detail";
+import SongFileLocation from "../components/SongFileLocation.vue";
 import { getTrackLyrics } from "../lib/trackPrefetch";
 import { fillProgress, resolveCueEnds } from "../lib/lyricProgress";
 
 const player = usePlayerStore();
+const detail = useDetailStore();
+const fileLocation = ref<InstanceType<typeof SongFileLocation> | null>(null);
 const props = defineProps<{ media?: { title: string; artist?: string; album?: string } }>();
 const { t } = useI18n();
-const { coverArtUrl, authFetch, username } = useAuth();
+const { coverArtUrl, authFetch, username, hasPerm } = useAuth();
 
 // Lyrics model supports three layers:
 //   * cueWord: word-level karaoke rendering. Each line carries an array of
@@ -88,9 +92,6 @@ function syncKaraokeClock() {
     karaokeFrame = 0;
   }
 }
-
-watch(() => player.currentTime, syncKaraokeClock, { immediate: true });
-watch(() => player.playing, syncKaraokeClock, { immediate: true });
 
 function parseLrcDual(text: string): LyricLine[] {
   const re = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)/g;
@@ -352,6 +353,7 @@ async function centerActiveLyric(idx = activeIdx.value) {
   container.scrollTo({ top, behavior: "smooth" });
 }
 
+watch([() => player.currentTime, () => player.playing], syncKaraokeClock, { immediate: true });
 watch(activeIdx, (idx) => {
   cueElsIdx = -2;
   void nextTick(paintActiveCues);
@@ -383,6 +385,11 @@ function onLyricClick(line: LyricLine) {
   if (!player.playing) player.toggle();
 }
 
+const artistId = computed(() => props.media ? undefined : player.current?.artistId);
+const albumId = computed(() => props.media ? undefined : player.current?.albumId);
+const canLocateFile = computed(() => !props.media && !!player.current &&
+  (player.current.fileLocation || !player.current.streamUrl || player.current.libraryId) && hasPerm("manage_files"));
+
 const coverFailed = ref(false);
 const track = computed(() => props.media || player.current);
 const coverSrc = computed(() => {
@@ -412,11 +419,14 @@ watch(coverSrc, (src) => {
       </div>
       <div class="np-track-info">
         <h1 class="np-title">{{ track?.title || "—" }}</h1>
-        <p class="np-artist">{{ track?.artist || "" }}</p>
-        <p class="np-album" v-if="track?.album">{{ track.album }}</p>
+        <p class="np-artist"><button v-if="artistId && track?.artist" class="np-link" @click="detail.openArtist(artistId)">{{ track.artist }}</button><template v-else>{{ track?.artist || "" }}</template></p>
+        <p class="np-album" v-if="track?.album"><button v-if="albumId" class="np-link" @click="detail.openAlbum(albumId)">{{ track.album }}</button><template v-else>{{ track.album }}</template></p>
+        <button v-if="canLocateFile" class="btn-secondary np-file" @click="player.current && fileLocation?.request(player.current, 'view')">{{ t("library.viewInFiles") }}</button>
       </div>
 
     </section>
+
+    <SongFileLocation ref="fileLocation" />
 
     <!-- Right: lyrics with auto-scroll + translation + word karaoke -->
     <FluentScrollViewer
@@ -483,7 +493,7 @@ watch(coverSrc, (src) => {
 }
 .np-cover-wrap {
   position: relative;
-  width: min(100%, 420px, max(72px, calc(100dvh - var(--nav-h) - var(--player-h) - var(--bottom-nav-space, 0px) - 220px)));
+  width: min(100%, 420px, max(72px, calc(100dvh - var(--nav-h) - var(--player-h) - var(--bottom-nav-space, 0px) - 275px)));
   aspect-ratio: 1;
   height: auto;
   border-radius: var(--ContentDialogCornerRadius);
@@ -501,6 +511,10 @@ watch(coverSrc, (src) => {
 .np-title { margin: 0 0 .25rem; font-size: clamp(1.1rem, 2vw, 1.5rem); font-weight: 600; line-height: 1.3; color: var(--color-text-primary); }
 .np-artist { margin: 0; font-size: .95rem; color: var(--color-text-secondary); }
 .np-album { margin: .25rem 0 0; font-size: var(--fs-sm); color: var(--color-text-muted); }
+.np-link { max-width: 100%; overflow-wrap: anywhere; color: var(--color-accent-primary); font: inherit; text-align: inherit; background: none; border: 0; padding: 2px; cursor: pointer; }
+.np-link:hover { text-decoration: underline; }
+.np-link:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+.np-file { margin-top: .65rem; font-size: var(--fs-sm); }
 
 
 /* Right: lyrics */

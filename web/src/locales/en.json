@@ -591,6 +591,15 @@
     "emptyQuery": "Enter a query first."
   },
   "files": {
+    "locateCurrent": "Locate current folder",
+    "destSameFolder": "Choose a different destination folder.",
+    "dropHint": "Drop files or folders to review for upload",
+    "dropNoPermission": "You do not have permission to upload.",
+    "dropBusy": "Wait for the current upload or file reading to finish.",
+    "dropDestinationChanged": "The destination changed while reading files. Drop them again.",
+    "dropEmpty": "No files were found in the drop.",
+    "dropFailed": "Could not read the dropped files.",
+    "dropReady": "{n} files ready to review.",
     "label": "// MANAGEMENT",
     "title": "File Browser",
     "upload": "+ UPLOAD",

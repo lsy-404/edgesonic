@@ -324,7 +324,7 @@ const getMusicDirectoryHandler = async (c: Context) => {
               album: a.name, artist: artist.name,
               year: a.year ?? undefined,
               genre: a.genre ?? undefined,
-              coverArt: a.cover_r2_key ? `al-${a.id}` : undefined,
+              coverArt: a.id.startsWith("al-") ? a.id : `al-${a.id}`,
               isVideo: "false",
             })
           ),

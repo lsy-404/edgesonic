@@ -12,6 +12,7 @@ import { createRequestEpoch } from "../lib/requestEpoch";
 import Icon from "../components/Icon.vue";
 import ScrapeButton from "../components/ScrapeButton.vue";
 import SongRowMenu from "../components/SongRowMenu.vue";
+import SongFileLocation from "../components/SongFileLocation.vue";
 import ListOptionsMenu from "../components/ListOptionsMenu.vue";
 import StarButton from "../components/StarButton.vue";
 import ShareDialog from "../components/ShareDialog.vue";
@@ -27,7 +28,7 @@ import { FluentSelect } from "@platform-kit/fluent/vue";
 
 const { t } = useI18n();
 
-const { authFetch, storageFetch, edgesonicFetch, writeTags, batchWriteTags, rescanSongs, coverArtUrl, downloadUrl, isAdmin, hasPerm } = useAuth();
+const { authFetch, edgesonicFetch, writeTags, batchWriteTags, rescanSongs, coverArtUrl, downloadUrl, isAdmin, hasPerm } = useAuth();
 const player = usePlayerStore();
 const detail = useDetailStore();
 const BATCH_MAX = 50;
@@ -1158,45 +1159,10 @@ async function openArtistById(artistId: string, artistName: string) {
   await openArtist(artist);
 }
 
-interface SongFileLocation {
-  locationKey: string;
-  entryId: string | null;
-  source: string;
-  sourceName: string;
-  path: string;
-  name: string;
-}
-const fileLocationPicker = ref<{ action: "view" | "delete"; locations: SongFileLocation[] } | null>(null);
+const fileLocation = ref<InstanceType<typeof SongFileLocation> | null>(null);
 
-async function requestSongFileAction(song: Track, action: "view" | "delete") {
-  if (!canManageFiles.value) return;
-  try {
-    const data = JSON.parse(await storageFetch("files/song-locations", { songId: song.id })) as {
-      ok: boolean; locations?: SongFileLocation[];
-    };
-    const locations = (data.ok ? data.locations || [] : []).filter((location) => action !== "delete" || location.source === "r2");
-    if (!locations.length) {
-      showInfo(t(action === "delete" ? "library.fileDeleteUnavailable" : "library.fileLocationUnavailable"));
-      return;
-    }
-    if (locations.length > 1) {
-      fileLocationPicker.value = { action, locations };
-      return;
-    }
-    await navigateToFileLocation(locations[0], action);
-  } catch {
-    showInfo(t(action === "delete" ? "library.fileDeleteUnavailable" : "library.fileLocationUnavailable"));
-  }
-}
-
-async function navigateToFileLocation(location: SongFileLocation, action: "view" | "delete") {
-  const fileName = location.name;
-  const folder = location.path.includes("/") ? location.path.slice(0, location.path.lastIndexOf("/")) : "";
-  await router.push({
-    path: "/files",
-    query: { source: location.source, path: folder, file: fileName, ...(action === "delete" ? { delete: "true" } : {}) },
-  });
-  fileLocationPicker.value = null;
+function requestSongFileAction(song: Track, action: "view" | "delete") {
+  void fileLocation.value?.request(song, action);
 }
 
 function parseArtists(artistStr: string): string[] {
@@ -2507,27 +2473,7 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
       @created="onShareCreated"
     />
 
-    <div v-if="fileLocationPicker" class="modal-backdrop" @click.self="fileLocationPicker = null">
-      <div class="modal add-playlist-modal">
-        <div class="modal-title">{{ t('library.chooseFileLocation') }}</div>
-        <div class="add-playlist-list">
-          <button
-            v-for="location in fileLocationPicker.locations"
-            :key="location.entryId || location.locationKey"
-            class="add-playlist-row"
-            @click="navigateToFileLocation(location, fileLocationPicker!.action)"
-          >
-            <span class="add-playlist-name">{{ location.sourceName }}</span>
-            <span class="mono-label">{{ location.path }}</span>
-          </button>
-        </div>
-        <div class="modal-actions">
-          <button class="btn-secondary" @click="fileLocationPicker = null">{{ t('common.cancel') }}</button>
-        </div>
-        <div class="corner corner-tl"></div>
-        <div class="corner corner-br"></div>
-      </div>
-    </div>
+    <SongFileLocation ref="fileLocation" />
 
     <Teleport to="body">
     <!-- Add-to-playlist modal. Singleton at root, mirrors the shared modal

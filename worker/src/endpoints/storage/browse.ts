@@ -17,8 +17,8 @@
 import { Hono } from "hono";
 import { permissionMiddleware } from "../../auth";
 import { parseStorageUri } from "../../adapters";
-import { parseMultistatus, stripTrailingSlash, encodePath } from "./scan";
-import { srcBaseUrl, type SourceRow } from "../../utils/slices";
+import { listWebdavFolder } from "../../utils/mediaFolder";
+import type { SourceRow } from "../../utils/slices";
 import { R2_SOURCE_ID, findR2EntryByPath } from "../../utils/storageResolver";
 
 export const browseRoutes = new Hono();
@@ -115,24 +115,12 @@ browseRoutes.get("/files/list", permissionMiddleware("download"), async (c) => {
   ).bind(source).first<SourceRow>();
   if (!src) return c.json({ ok: false, error: "Source not found" }, 404);
 
-  const baseUrl = srcBaseUrl(src);
-  const basePath = stripTrailingSlash(new URL(baseUrl).pathname);
-  const url = baseUrl + "/" + (path ? encodePath(path) + "/" : "");
-  const resp = await fetch(url, {
-    method: "PROPFIND",
-    headers: {
-      Authorization: `Basic ${btoa(`${src.username || ""}:${src.password || ""}`)}`,
-      Depth: "1",
-      "Content-Type": "application/xml",
-    },
-    body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getcontenttype/><d:getlastmodified/></d:prop></d:propfind>`,
-  });
-  if (!resp.ok && resp.status !== 207) {
-    return c.json({ ok: false, error: `PROPFIND failed: HTTP ${resp.status}` }, 502);
+  let entries;
+  try {
+    entries = await listWebdavFolder(src, path);
+  } catch (error) {
+    return c.json({ ok: false, error: String(error) }, 502);
   }
-
-  const entries = parseMultistatus(await resp.text(), basePath)
-    .filter((e) => e.path !== path && e.path !== "");
   return c.json({
     ok: true,
     source: src.id,
@@ -162,7 +150,7 @@ browseRoutes.get("/files/resolve", permissionMiddleware("download"), async (c) =
   const env = c.env as Env;
   const song = await env.DB.prepare(
     `SELECT sm.id, sm.title, ar.name AS artist, al.name AS album,
-            sm.cover_r2_key AS coverArt, sm.duration
+            sm.id AS coverArt, sm.artist_id AS artistId, sm.album_id AS albumId, sm.duration
        FROM song_instances si
        JOIN song_masters sm ON sm.id = si.master_id
        LEFT JOIN artists ar ON ar.id = sm.artist_id
@@ -172,7 +160,7 @@ browseRoutes.get("/files/resolve", permissionMiddleware("download"), async (c) =
       LIMIT 1`,
   ).bind(uri).first<{
     id: string; title: string; artist: string | null; album: string | null;
-    coverArt: string | null; duration: number | null;
+    coverArt: string; artistId: string | null; albumId: string | null; duration: number | null;
   }>();
   if (!song) return c.json({ ok: false, error: "Song not found" }, 404);
   return c.json({ ok: true, song });

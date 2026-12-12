@@ -31,7 +31,7 @@ albumDisplayGroupRoutes.get("/album-display-groups/:id", permissionMiddleware("b
         name: album.name,
         artist: album.artist_name ?? "",
         year: album.year === null ? "" : String(album.year),
-        coverArt: album.cover_r2_key ? album.id : "",
+        coverArt: album.id,
         songCount: String(album.song_count),
         starred: false,
         createdAt: String(album.created_at),

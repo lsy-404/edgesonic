@@ -677,6 +677,7 @@ const getCoverArtHandler = async (c: Context) => {
     // "al-" prefix scan-era ids already carry), or a song id — Subsonic servers
     // conventionally answer either, resolving a song to its album's artwork.
     let albumId = prefix === "al-" ? entityId : id;
+    let requestedSongId: string | null = null;
     let album = await queries.getAlbum(albumId);
     if (!album && prefix === "al-") { albumId = id; album = await queries.getAlbum(albumId); }
     if (!album) {
@@ -694,22 +695,17 @@ const getCoverArtHandler = async (c: Context) => {
           const { resolveSongCover } = await import("../../utils/covers");
           try { coverKey = await resolveSongCover(env, songId); } catch { coverKey = null; }
         }
+        requestedSongId = songId;
         albumId = song.album_id;
         album = await queries.getAlbum(albumId);
       }
     }
     if (!coverKey && !album) return c.body(null, 404 as never);
     coverKey = coverKey ?? album!.cover_r2_key ?? null;
-    // entirely because its directory-image fallback assigned a shared parent
-    // dir cover.jpg to every album under it; but mapAlbum/mapSong kept
-    // advertising coverArt unconditionally, so every uncurated album 404'd.
-    // covers.resolveAlbumCover is now embedded-only (APIC/FLAC PICTURE from
-    // the album's own file — no cross-album hazard), so we can resolve+cache
-    // lazily again. Albums without embedded art still 404 → placeholder.
     if (!coverKey) {
       const { resolveAlbumCover } = await import("../../utils/covers");
       try {
-        coverKey = await resolveAlbumCover(env, albumId);
+        coverKey = await resolveAlbumCover(env, albumId, requestedSongId);
       } catch {
         coverKey = null; // source unreachable → behave as "no cover"
       }

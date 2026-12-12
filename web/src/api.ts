@@ -831,11 +831,12 @@ export function useAuth() {
     file: File,
     target: string,
     path?: string,
-    opts?: { masterId?: string; profiles?: string[]; conflict?: "error" | "overwrite" | "rename"; metadataMode?: "direct"; onProgress?: (loaded: number, total: number) => void },
+    opts?: { masterId?: string; sourceId?: string; profiles?: string[]; conflict?: "error" | "overwrite" | "rename"; metadataMode?: "direct"; onProgress?: (loaded: number, total: number) => void },
   ): Promise<string> {
     const qs = signedParams();
     qs.set("name", file.name);
     qs.set("source", target);
+    if (opts?.sourceId) qs.set("sourceId", opts.sourceId);
     if (path) qs.set("path", path);
     if (opts?.masterId) qs.set("master_id", opts.masterId);
     if (opts?.profiles?.length) qs.set("profiles", opts.profiles.join(","));
@@ -876,8 +877,9 @@ export function useAuth() {
   async function checkUploadConflicts(
     source: string,
     files: Array<{ name: string; path?: string }>,
+    sourceId?: string,
   ): Promise<{ items: UploadConflictEntry[]; conflicts: UploadConflictEntry[] }> {
-    const data = JSON.parse(await storagePost("files/upload-conflicts", { source, files })) as {
+    const data = JSON.parse(await storagePost("files/upload-conflicts", { source, sourceId, files })) as {
       ok?: boolean;
       error?: string;
       items?: UploadConflictEntry[];

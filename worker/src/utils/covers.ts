@@ -14,28 +14,20 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import { locateEmbeddedPicture } from "./tags";
-import { resolveImageMime } from "./imageType";
+import { resolveImageMime, sniffImageMime } from "./imageType";
+import { mediaFolder } from "./mediaFolder";
 import { encodePath } from "../endpoints/storage/scan";
-import { TAIL_BYTES as WAV_TAIL_BYTES } from "./slices";
+import { srcBaseUrl, type SourceRow, TAIL_BYTES as WAV_TAIL_BYTES } from "./slices";
 
 const HEAD_BYTES = 256 * 1024;
 const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
-
-interface SourceRow {
-  id: string;
-  base_url: string;
-  username: string | null;
-  password: string | null;
-  root_path: string | null;
-}
-
 
 // Pulls the embedded picture out of one stored file. Shared by the album and
 // per-song resolvers so both read the same formats through the same paths.
 async function extractFromInstance(
   env: Env,
   inst: { storage_uri: string; size: number | null },
-): Promise<{ body: ReadableStream<Uint8Array> | Uint8Array; contentType: string } | null> {
+): Promise<{ body: Uint8Array; contentType: string } | null> {
   const db = env.DB;
   if (inst.storage_uri.startsWith("webdav://")) {
     const rest = inst.storage_uri.substring(9);
@@ -47,8 +39,7 @@ async function extractFromInstance(
     ).bind(sourceId).first<SourceRow>();
     if (!src) return null;
 
-    const root = (src.root_path || "").replace(/^\/+|\/+$/g, "");
-    const baseUrl = src.base_url.replace(/\/+$/, "") + (root ? `/${root}` : "");
+    const baseUrl = srcBaseUrl(src);
     const auth = `Basic ${btoa(`${src.username || ""}:${src.password || ""}`)}`;
     return extractEmbedded((range) => fetchWebdavRange(baseUrl, auth, filePath, range), inst.size ?? undefined);
   }
@@ -62,41 +53,51 @@ async function extractFromInstance(
   return null;
 }
 
-/**
- * On-demand album cover resolution — EMBEDDED ART ONLY.
- *
- * The directory-image fallback (cover/folder/front/albumart in the file's
- * parent dir) was dropped: a shared NAS-root cover.jpg got assigned to every
- * child album. Embedded art (ID3v2 APIC / FLAC PICTURE) has no such hazard
- * the picture lives inside one of the album's own files — so this re-enables
- * the on-demand path restricted to embedded extraction. Albums without
- * embedded art keep cover_r2_key NULL and getCoverArt keeps returning 404.
- * The result is cached in R2 (covers/<albumId>) and albums.cover_r2_key.
- */
-export async function resolveAlbumCover(env: Env, albumId: string): Promise<string | null> {
+const COVER_NAMES = ["cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "cover.avif", "cover.gif", "cover.bmp"];
+
+async function directoryCover(env: Env, storageUri: string, albumId: string) {
+  const folder = await mediaFolder(env, storageUri);
+  if (!folder) return null;
+  const files = folder.names.filter(name => COVER_NAMES.includes(name.toLowerCase()));
+  if (!files.length || await folder.hasOtherAlbums(albumId)) return null;
+  for (const preferred of COVER_NAMES) {
+    const name = files.find(file => file.toLowerCase() === preferred);
+    if (!name) continue;
+    const body = await folder.read(name, MAX_PICTURE_BYTES);
+    const contentType = body && sniffImageMime(body);
+    if (body && contentType) return { body, contentType };
+  }
+  return null;
+}
+
+export async function resolveAlbumCover(env: Env, albumId: string, songId: string | null = null): Promise<string | null> {
+  if (albumId === "pending-uploads") return null;
   const db = env.DB;
   const inst = await db.prepare(
     `SELECT si.storage_uri, si.size FROM song_instances si
      JOIN song_masters sm ON sm.id = si.master_id
-     WHERE sm.album_id = ? AND si.missing = 0
-     ORDER BY CASE WHEN si.storage_uri LIKE 'webdav://%' THEN 0 ELSE 1 END
+     WHERE sm.album_id = ? AND si.missing = 0 AND si.source_type = 'original'
+       AND (si.storage_uri LIKE 'r2://%' OR si.storage_uri LIKE 'webdav://%')
+     ORDER BY CASE WHEN sm.id = ? THEN 0 ELSE 1 END,
+              CASE WHEN si.storage_uri LIKE 'webdav://%' THEN 0 ELSE 1 END, sm.disc, sm.track, si.id
      LIMIT 1`
-  ).bind(albumId).first<{ storage_uri: string; size: number | null }>();
+  ).bind(albumId, songId).first<{ storage_uri: string; size: number | null }>();
   if (!inst) return null;
 
-  const image = await extractFromInstance(env, inst);
+  const image = await extractFromInstance(env, inst) ?? await directoryCover(env, inst.storage_uri, albumId);
   if (!image) return null;
-  const coverKey = `covers/${albumId}`;
-  // extractEmbedded always hands back the bytes for this path, so the stored
-  // media type can be taken from the artwork itself rather than the tag's
-  // often-unusable declaration.
-  const bytes = image.body instanceof Uint8Array ? image.body : new Uint8Array();
+  const coverKey = `covers/${albumId}/${crypto.randomUUID()}`;
   await env.MUSIC_BUCKET.put(coverKey, image.body, {
-    httpMetadata: { contentType: resolveImageMime(image.contentType, bytes) },
+    httpMetadata: { contentType: resolveImageMime(image.contentType, image.body) },
   });
-  await db.prepare("UPDATE albums SET cover_r2_key = ?, updated_at = ? WHERE id = ?")
-    .bind(coverKey, Math.floor(Date.now() / 1000), albumId).run();
-  return coverKey;
+  const updated = await db.prepare(
+    "UPDATE albums SET cover_r2_key = ?, updated_at = ? WHERE id = ? AND COALESCE(cover_r2_key, '') = ''",
+  ).bind(coverKey, Math.floor(Date.now() / 1000), albumId).run();
+  if (updated.meta.changes === 1) return coverKey;
+  await env.MUSIC_BUCKET.delete(coverKey);
+  const current = await db.prepare("SELECT cover_r2_key FROM albums WHERE id = ?")
+    .bind(albumId).first<{ cover_r2_key: string | null }>();
+  return current?.cover_r2_key ?? null;
 }
 
 export async function extractEmbedded(
@@ -194,15 +195,16 @@ export async function resolveSongCover(env: Env, songId: string): Promise<string
   const db = env.DB;
   const inst = await db.prepare(
     `SELECT storage_uri, size FROM song_instances
-     WHERE master_id = ? AND missing = 0
-     ORDER BY CASE WHEN storage_uri LIKE 'webdav://%' THEN 0 ELSE 1 END
+     WHERE master_id = ? AND missing = 0 AND source_type = 'original'
+       AND (storage_uri LIKE 'r2://%' OR storage_uri LIKE 'webdav://%')
+     ORDER BY CASE WHEN storage_uri LIKE 'webdav://%' THEN 0 ELSE 1 END, id
      LIMIT 1`,
   ).bind(songId).first<{ storage_uri: string; size: number | null }>();
   if (!inst) return null;
 
   const image = await extractFromInstance(env, inst);
   if (!image) return null;
-  const bytes = image.body instanceof Uint8Array ? image.body : new Uint8Array();
+  const bytes = image.body;
 
   // Same picture as the album's? Reuse that object.
   const album = await db.prepare(
@@ -213,7 +215,11 @@ export async function resolveSongCover(env: Env, songId: string): Promise<string
   let coverKey = `covers/sg-${songId}`;
   if (album) {
     const existing = await env.MUSIC_BUCKET.head(album.cover_r2_key);
-    if (existing && existing.size === bytes.length) coverKey = album.cover_r2_key;
+    if (existing && existing.size === bytes.length) {
+      const original = await env.MUSIC_BUCKET.get(album.cover_r2_key);
+      const albumBytes = original && new Uint8Array(await original.arrayBuffer());
+      if (albumBytes && bytes.every((value, index) => value === albumBytes[index])) coverKey = album.cover_r2_key;
+    }
   }
 
   if (coverKey !== album?.cover_r2_key) {
