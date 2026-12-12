@@ -75,7 +75,7 @@ if [ "$VERSION_ONLY" -eq 1 ]; then
   echo "▶ [版本] 上传新版本（不切生产流量）…"
   pnpm exec wrangler versions upload --config "$CONFIG" --var WORKER_VERSION:"$VERSION" --var EDGESONIC_VERSION:"$VERSION" --var EDGESONIC_BUILD_TIME:"$BUILD_TIME"
   echo ""
-  echo "✓ 完成。WORKER_VERSION=$VERSION（版本上传，未切生产，cron 未受影响）"
+  echo "✓ 完成。WORKER_VERSION=${VERSION}（版本上传，未切生产，cron 未受影响）"
 else
   echo "▶ [部署] wrangler deploy（含 web/dist 静态资源）…"
   pnpm exec wrangler deploy --config "$CONFIG" $CONTAINERS_FLAG --keep-vars --var WORKER_VERSION:"$VERSION" --var EDGESONIC_VERSION:"$VERSION" --var EDGESONIC_BUILD_TIME:"$BUILD_TIME"
