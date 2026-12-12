@@ -901,22 +901,20 @@ export function createQueries(db: D1Database) {
           FROM playlist_songs WHERE playlist_id = ?1 AND song_master_id NOT IN (SELECT master_id FROM hidden)
         )`;
       await db.batch([
-        db.prepare(`WITH ${ctes}
-          UPDATE playlist_songs SET
-            song_master_id = (SELECT i.id FROM incoming i JOIN visible slot ON slot.idx = i.idx WHERE slot.position = playlist_songs.position),
-            added_at = COALESCE((SELECT previous.added_at FROM visible slot JOIN incoming i ON i.idx = slot.idx
-              JOIN visible previous ON previous.song_master_id = i.id AND previous.occurrence = i.occurrence
-              WHERE slot.position = playlist_songs.position), ${nowParam})
-          WHERE playlist_id = ?1 AND position IN (SELECT position FROM visible WHERE idx < (SELECT COUNT(*) FROM incoming))`)
-          .bind(playlistId, ...input.binds, now),
-        db.prepare(`WITH ${ctes} DELETE FROM playlist_songs WHERE playlist_id = ?1 AND position IN
-          (SELECT position FROM visible WHERE idx >= (SELECT COUNT(*) FROM incoming))`).bind(playlistId, ...input.binds),
         db.prepare(`WITH ${ctes}, tail AS MATERIALIZED (
           SELECT COALESCE(MAX(position), -1) + 1 AS base FROM playlist_songs WHERE playlist_id = ?1
         ) INSERT INTO playlist_songs (playlist_id, song_master_id, position, added_at)
-          SELECT ?1, incoming.id, tail.base + incoming.idx - (SELECT COUNT(*) FROM visible), ${nowParam}
-          FROM incoming CROSS JOIN tail WHERE incoming.idx >= (SELECT COUNT(*) FROM visible)`)
+          SELECT ?1, i.id, COALESCE(slot.position, tail.base + i.idx - (SELECT COUNT(*) FROM visible)),
+            COALESCE(previous.added_at, ${nowParam})
+          FROM incoming AS i CROSS JOIN tail
+          LEFT JOIN visible AS slot ON slot.idx = i.idx
+          LEFT JOIN visible AS previous ON previous.song_master_id = i.id AND previous.occurrence = i.occurrence
+          WHERE slot.song_master_id IS NOT i.id OR slot.added_at IS NOT previous.added_at
+          ON CONFLICT (playlist_id, position) DO UPDATE SET
+            song_master_id = excluded.song_master_id, added_at = excluded.added_at`)
           .bind(playlistId, ...input.binds, now),
+        db.prepare(`WITH ${ctes} DELETE FROM playlist_songs WHERE playlist_id = ?1 AND position IN
+          (SELECT position FROM visible WHERE idx >= (SELECT COUNT(*) FROM incoming))`).bind(playlistId, ...input.binds),
         playlistStatsUpdate(db, playlistId, now),
       ]);
     },
