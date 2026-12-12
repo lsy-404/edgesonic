@@ -2,7 +2,13 @@
 
 import { mapConcurrent } from "./concurrency";
 
-export interface UploadPipelineOptions<T, O> {
+export interface UploadResources {
+  upload<T>(work: () => Promise<T>): Promise<T>;
+  convert<T>(work: () => Promise<T>): Promise<T>;
+  reserve(size: number): Promise<() => void>;
+}
+
+export interface UploadPipelineOptions<T, O, G = never> {
   ready: T[];
   encrypted: T[];
   uploadConcurrency: number;
@@ -13,6 +19,8 @@ export interface UploadPipelineOptions<T, O> {
   convert(item: T): Promise<O>;
   uploadConverted(item: T, output: O): Promise<void>;
   onConversionFailure(item: T, error: unknown): void;
+  groups?: G[];
+  runGroup?(group: G, resources: UploadResources): Promise<void>;
 }
 
 export class ConversionMemoryLimitError extends Error {
@@ -72,17 +80,29 @@ class ByteGate {
  * That gives conversion a natural backpressure boundary instead of caching a
  * whole batch of decrypted files in memory.
  */
-export async function runUploadPipeline<T, O>(options: UploadPipelineOptions<T, O>): Promise<void> {
+export async function runUploadPipeline<T, O, G = never>(options: UploadPipelineOptions<T, O, G>): Promise<void> {
   const uploads = new Semaphore(options.uploadConcurrency);
   const memory = new ByteGate(options.maxConversionBytes);
+  const conversions = new Semaphore(options.conversionConcurrency);
+  const resources: UploadResources = {
+    upload: work => uploads.run(work),
+    convert: work => conversions.run(work),
+    reserve: size => memory.reserve(size),
+  };
+  let failed = false;
+  let failure: unknown;
+  const run = async (work: () => Promise<void>) => {
+    try { await work(); }
+    catch (error) { if (!failed) { failed = true; failure = error; } }
+  };
   await Promise.all([
-    mapConcurrent(options.ready, options.uploadConcurrency, async (item) => { await uploads.run(() => options.uploadReady(item)); }),
-    mapConcurrent(options.encrypted, options.conversionConcurrency, async (item) => {
+    mapConcurrent(options.ready, options.uploadConcurrency, item => run(() => uploads.run(() => options.uploadReady(item))), () => failed),
+    mapConcurrent(options.encrypted, options.conversionConcurrency, item => run(async () => {
       let output: O;
       let release: (() => void) | undefined;
       try {
         release = await memory.reserve(options.conversionBytes(item));
-        output = await options.convert(item);
+        output = await resources.convert(() => options.convert(item));
       } catch (error) {
         release?.();
         options.onConversionFailure(item, error);
@@ -90,6 +110,8 @@ export async function runUploadPipeline<T, O>(options: UploadPipelineOptions<T, 
       }
       try { await uploads.run(() => options.uploadConverted(item, output)); }
       finally { release(); }
-    }),
+    }), () => failed),
+    mapConcurrent(options.groups || [], options.uploadConcurrency, group => run(() => options.runGroup!(group, resources)), () => failed),
   ]);
+  if (failed) throw failure;
 }

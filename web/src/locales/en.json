@@ -669,7 +669,10 @@
       "cancelledBeforeStart": "Upload cancelled. The files remain in the queue.",
       "checkFailed": "Could not check for existing files",
       "pairedRetained": "Incomplete files remain in the queue. Review them before retrying.",
-      "duplicatePair": "Paired files have the same destination name. Review them before retrying."
+      "duplicatePair": "Paired files have the same destination name. Review them before retrying.",
+      "pairDestinationChanged": "Return to the original storage source and folder to retry paired files.",
+      "pairRetryConflict": "Paired audio is already uploaded. Replace or skip the existing lyric instead of renaming it alone.",
+      "pairQueueLocked": "Finish the incomplete paired files before adding more files."
     },
     "source": "Source",
     "root": "ROOT",

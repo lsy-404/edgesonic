@@ -30,6 +30,7 @@ export interface UploadItem<T extends UploadFileLike = UploadFileLike> {
   relativeDir: string;
   uploadName?: string;
   pairedStem?: string;
+  pairedDestination?: { source: string; directory: string; name: string; done: boolean };
   selected: boolean;
 }
 
@@ -119,12 +120,61 @@ export function audioKindAtIndex<T extends UploadFileLike>(items: UploadItem<T>[
 }
 
 export function normalizeAudioOrder<T extends UploadFileLike>(items: UploadItem<T>[]) {
-  for (let index = 0; index < items.length; index++) {
-    const item = items[index];
-    if (item.kind !== "audio" && item.kind !== "variant") continue;
-    item.kind = audioKindAtIndex(items, index);
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== "audio" && item.kind !== "variant" && item.kind !== "encrypted") continue;
+    const key = item.relativeDir + "\0" + item.stem;
+    if (item.kind !== "encrypted") item.kind = seen.has(key) ? "variant" : "audio";
+    seen.add(key);
   }
   return items;
+}
+
+export interface UploadGroup<I extends UploadItem> {
+  audio: I[];
+  lyrics: I[];
+}
+
+export function pairedUploadGroups<I extends UploadItem>(items: I[]): UploadGroup<I>[] {
+  const groups = new Map<string, UploadGroup<I>>();
+  for (const item of items) {
+    if (item.kind !== "lyrics" || !item.pairedStem) continue;
+    const key = item.relativeDir + "\0" + item.pairedStem;
+    let group = groups.get(key);
+    if (!group) { group = { audio: [], lyrics: [] }; groups.set(key, group); }
+    group.lyrics.push(item);
+  }
+  for (const item of items) {
+    if (item.kind !== "audio" && item.kind !== "variant" && item.kind !== "encrypted") continue;
+    groups.get(item.relativeDir + "\0" + item.file.name.replace(/\.[^.]+$/, ""))?.audio.push(item);
+  }
+  return [...groups.values()].filter(group => group.audio.length > 0);
+}
+
+export function pairedCandidateNames<I>(members: I[], stem: string, number: number, nameOf: (item: I) => string): string[] {
+  return members.map(item => {
+    const name = nameOf(item);
+    return stem + " (" + number + ")" + name.slice(name.lastIndexOf("."));
+  });
+}
+
+export async function choosePairedNames<I>(
+  members: I[], stem: string, nameOf: (item: I) => string,
+  keyFor: (item: I, name: string) => string, reserved: Set<string>,
+  conflictsFor: (options: string[][]) => Promise<Set<string>>,
+): Promise<string[]> {
+  for (let start = 1; start <= 1000; start += 8) {
+    const options: string[][] = [];
+    for (let n = start; n < start + 8 && n <= 1000; n++) {
+      const names = pairedCandidateNames(members, stem, n, nameOf);
+      if (!names.some((name, index) => reserved.has(keyFor(members[index], name)))) options.push(names);
+    }
+    if (!options.length) continue;
+    const conflicts = await conflictsFor(options);
+    const available = options.find(option => option.every((name, index) => !conflicts.has(keyFor(members[index], name))));
+    if (available) return available;
+  }
+  throw new Error("No available renamed path");
 }
 
 export function isUploadIncluded(item: UploadItem, options: { includeLyrics: boolean; includeVariants: boolean }) {
