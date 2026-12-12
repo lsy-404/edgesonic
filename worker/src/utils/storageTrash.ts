@@ -380,38 +380,34 @@ export async function r2TrashBlocksDirectRead(db: D1Database, physicalKey: strin
 }
 
 export async function lockR2HardDelete(
-  db: D1Database, objectId: string, scope: string[] | { instanceId: string } | { masterId: string },
+  db: D1Database, objectId: string, scope: string[] | { instanceId: string },
 ): Promise<boolean> {
   const entryIds = Array.isArray(scope) ? scope.slice().sort() : [];
   const instanceId = "instanceId" in scope ? scope.instanceId : null;
-  const masterId = "masterId" in scope ? scope.masterId : null;
   const result = await db.prepare(
     `INSERT INTO kv_store (key, value)
-     SELECT '${R2_HARD_DELETE_KEY_PREFIX}' || ?1, COALESCE(?3, ?4, ?2)
-       WHERE (?3 IS NOT NULL OR ?4 IS NOT NULL OR EXISTS (
+     SELECT '${R2_HARD_DELETE_KEY_PREFIX}' || ?1, COALESCE(?3, ?2)
+       WHERE (?3 IS NOT NULL OR EXISTS (
          SELECT 1 FROM storage_entries WHERE object_id = ?1 AND source_id = 'r2-local'
            AND id IN (SELECT value FROM json_each(?2))
        ))
        AND NOT EXISTS (
          SELECT 1 FROM storage_entries entry WHERE object_id = ?1 AND (
            source_id != 'r2-local'
-           OR (?3 IS NULL AND ?4 IS NULL AND id NOT IN (SELECT value FROM json_each(?2)))
+           OR (?3 IS NULL AND id NOT IN (SELECT value FROM json_each(?2)))
            OR (?3 IS NOT NULL AND instance_id IS NOT ?3)
-           OR (?4 IS NOT NULL AND NOT EXISTS (
-                SELECT 1 FROM song_instances WHERE id = entry.instance_id AND master_id = ?4
-           ))
            OR EXISTS (SELECT 1 FROM kv_store lock WHERE lock.key = '${R2_WRITE_PATH_PREFIX}' || entry.path
                         AND lock.updated_at > unixepoch() - ${R2_WRITE_PATH_SECONDS})
          )
        )
-       AND (?4 IS NULL OR NOT EXISTS (
+       AND (?3 IS NULL OR NOT EXISTS (
          SELECT 1 FROM song_instances si JOIN storage_objects object ON object.id = ?1
-           WHERE si.master_id != ?4 AND (
+           WHERE si.id != ?3 AND (
              si.storage_object_id = object.id OR si.storage_uri IN ('r2://' || object.physical_key, 'r2://' || object.legacy_key)
            )
        ))
      ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE kv_store.value = excluded.value`,
-  ).bind(objectId, JSON.stringify(entryIds), instanceId, masterId).run();
+  ).bind(objectId, JSON.stringify(entryIds), instanceId).run();
   return result.meta.changes === 1;
 }
 

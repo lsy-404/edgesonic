@@ -93,6 +93,7 @@ const orphanSelectedSet = computed(() => new Set(orphanSelected.value));
 const orphanAllSelected = computed(() => orphanSongs.value.length > 0 && orphanSelected.value.length === orphanSongs.value.length);
 const orphanRescanBusy = ref(false);
 const orphanDeleteBusy = ref(false);
+const orphanDeleteDone = ref(0);
 
 async function loadOrphanSongs() {
   orphanLoading.value = true;
@@ -133,22 +134,29 @@ async function rescanSelectedOrphans() {
 }
 
 async function deleteSelectedOrphans() {
-  if (!orphanSelected.value.length || orphanDeleteBusy.value) return;
+  if (!orphanSelected.value.length || orphanDeleteBusy.value || orphanRescanBusy.value) return;
+  const ids = [...orphanSelected.value];
+  if (!confirm(t("tools.orphan.confirmDelete", { n: ids.length }))) return;
   orphanDeleteBusy.value = true;
+  orphanDeleteDone.value = 0;
   try {
-    const data = JSON.parse(await edgesonicPost("maintenance/orphanSongs/delete", { masterIds: orphanSelected.value })) as
-      { ok?: boolean; deleted?: number; failed?: number; error?: string };
-    if (data.ok) {
-      const failedSuffix = data.failed ? t("tools.orphan.deletedFailedSuffix", { n: data.failed }) : "";
-      showToast(t("tools.orphan.deleted", { n: data.deleted ?? 0, failed: failedSuffix }), data.failed ? "error" : "success");
-    } else {
-      showToast(t("tools.orphan.deleteFailed", { error: data.error || "unknown" }), "error");
+    let deleted = 0;
+    // Each file can have several copies and separate storage operations within D1's request budget.
+    for (let i = 0; i < ids.length; i += 2) {
+      const masterIds = ids.slice(i, i + 2);
+      const data = JSON.parse(await edgesonicPost("maintenance/orphanSongs/delete", { masterIds })) as
+        { ok?: boolean; deleted?: number; error?: string };
+      if (!data.ok) throw new Error(data.error || "unknown");
+      deleted += data.deleted ?? 0;
+      orphanDeleteDone.value += masterIds.length;
     }
-    orphanSelected.value = [];
-    await loadOrphanSongs();
+    const failed = ids.length - deleted;
+    const suffix = failed ? t("tools.orphan.deletedFailedSuffix", { n: failed }) : "";
+    showToast(t("tools.orphan.deleted", { n: deleted, failed: suffix }), failed ? "error" : "success");
   } catch (e) {
     showToast(t("tools.orphan.deleteFailed", { error: e instanceof Error ? e.message : String(e) }), "error");
   } finally {
+    await loadOrphanSongs();
     orphanDeleteBusy.value = false;
   }
 }
@@ -1981,7 +1989,7 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
       <div class="card tools-orphan-card">
         <div class="card-header">
           <span class="card-title">{{ t("tools.orphan.title") }}</span>
-          <button class="wp-refresh" :disabled="orphanLoading" @click="loadOrphanSongs"><Icon name="refresh" /></button>
+          <button class="wp-refresh" :disabled="orphanLoading || orphanDeleteBusy" @click="loadOrphanSongs"><Icon name="refresh" /></button>
         </div>
         <p class="orphan-hint mono-label">
           {{ t("tools.orphan.hint") }}
@@ -1991,21 +1999,21 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
         <template v-else>
           <div class="orphan-toolbar">
             <label class="wp-toggle-label">
-              <input type="checkbox" :checked="orphanAllSelected" @change="toggleOrphanAll" />
+              <input type="checkbox" :checked="orphanAllSelected" :disabled="orphanDeleteBusy" @change="toggleOrphanAll" />
               <span>{{ t("tools.orphan.selectAll", { selected: orphanSelected.length, total: orphanSongs.length }) }}</span>
             </label>
-            <button class="btn-secondary btn-sm" :disabled="!orphanSelected.length || orphanRescanBusy" @click="rescanSelectedOrphans">
+            <button class="btn-secondary btn-sm" :disabled="!orphanSelected.length || orphanRescanBusy || orphanDeleteBusy" @click="rescanSelectedOrphans">
               {{ orphanRescanBusy ? t("tools.orphan.rescanBusy") : t("tools.orphan.rescan") }}
             </button>
-            <button class="btn-secondary btn-sm" :disabled="!orphanSelected.length || orphanDeleteBusy" @click="deleteSelectedOrphans">
-              {{ orphanDeleteBusy ? t("tools.orphan.deleteBusy") : t("tools.orphan.delete") }}
+            <button class="btn-secondary btn-sm" :disabled="!orphanSelected.length || orphanDeleteBusy || orphanRescanBusy" @click="deleteSelectedOrphans">
+              {{ orphanDeleteBusy ? t("tools.orphan.deleteBusy", { done: orphanDeleteDone, total: orphanSelected.length }) : t("tools.orphan.delete") }}
             </button>
           </div>
           <table class="storage-table orphan-table">
             <thead><tr><th></th><th>{{ t("tools.orphan.colTitle") }}</th><th class="num-col">{{ t("tools.orphan.colSize") }}</th><th>{{ t("tools.orphan.colStatus") }}</th><th>{{ t("tools.orphan.colCreated") }}</th></tr></thead>
             <tbody>
               <tr v-for="s in orphanSongs" :key="s.masterId">
-                <td><input type="checkbox" :checked="orphanSelectedSet.has(s.masterId)" @change="toggleOrphanSelect(s.masterId)" /></td>
+                <td><input type="checkbox" :checked="orphanSelectedSet.has(s.masterId)" :disabled="orphanDeleteBusy" @change="toggleOrphanSelect(s.masterId)" /></td>
                 <td>{{ s.title }}<span v-if="s.suffix" class="muted"> .{{ s.suffix }}</span></td>
                 <td class="num-col">{{ fmtBytes(s.totalSize) }}</td>
                 <td>

@@ -223,22 +223,23 @@ export async function mergeSongMasters(
 // fires a trigger that dissolves the whole group, which would also ungroup
 // the albums that are still there.
 export async function refreshAlbumAggregates(db: D1Database, albumIds: string[], now = Math.floor(Date.now() / 1000)) {
-  const statements: D1PreparedStatement[] = [];
-  for (const albumId of new Set(albumIds)) {
-    statements.push(
-      db.prepare(
-        `UPDATE albums SET
-           song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = ?),
-           duration = (SELECT COALESCE(SUM(duration), 0) FROM song_masters WHERE album_id = ?),
-           size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
-                   JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = ?),
-           updated_at = ?
-         WHERE id = ?`,
-      ).bind(albumId, albumId, albumId, now, albumId),
-      ...emptyAlbumCleanupStatements(db, albumId),
-    );
-  }
+  const statements = [...new Set(albumIds)].flatMap(id => albumAggregateStatements(db, id, now));
   if (statements.length > 0) await db.batch(statements);
+}
+
+export function albumAggregateStatements(db: D1Database, albumId: string, now = Math.floor(Date.now() / 1000)): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `UPDATE albums SET
+         song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = ?),
+         duration = (SELECT COALESCE(SUM(duration), 0) FROM song_masters WHERE album_id = ?),
+         size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
+                 JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = ?),
+         updated_at = ?
+       WHERE id = ?`,
+    ).bind(albumId, albumId, albumId, now, albumId),
+    ...emptyAlbumCleanupStatements(db, albumId),
+  ];
 }
 
 export function emptyAlbumCleanupStatements(db: D1Database, albumId: string): D1PreparedStatement[] {
@@ -368,9 +369,9 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
       if (target.objectId && !await lockR2HardDelete(db, target.objectId, { instanceId })) {
         return [...results, { instanceId, ok: false, storageDeleted: false, error: "The storage references changed during deletion" }];
       }
+      deleteObjectId = target.objectId;
       await env.MUSIC_BUCKET.delete(target.key);
       storageDeleted = true;
-      deleteObjectId = target.objectId;
     } else if (target?.kind === "webdav") {
       const creds = await getSourceCredentials(db, "webdav", env);
       if (!creds) throw new Error("WebDAV source is not configured");
@@ -383,6 +384,7 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
       storageDeleted = true;
     }
   } catch (error) {
+    if (deleteObjectId) await unlockR2HardDelete(db, deleteObjectId);
     return [...results, {
       instanceId,
       ok: false,
@@ -397,7 +399,7 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
     db.prepare(
       `UPDATE work_queue
        SET status = 'canceled', claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL,
-           error_message = 'canceled: duplicate instance retired'
+           error_message = 'canceled: instance retired'
        WHERE task_type = 'metadata' AND status IN ('queued', 'claimed')
          AND json_extract(payload, '$.instanceId') = ?`,
     ).bind(instanceId),

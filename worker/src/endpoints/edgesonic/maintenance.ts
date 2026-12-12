@@ -39,10 +39,9 @@ import { getFeatureString } from "../../utils/features";
 import { permissionMiddleware } from "../../auth";
 import { deriveBitrate, bitrateNeedsRepair } from "../../utils/audioMetrics";
 import { sniffImageMime, resolveImageMime } from "../../utils/imageType";
-import { getSourceCredentials } from "../../adapters/index";
+import { albumAggregateStatements, retireInstance } from "../../utils/catalogMerge";
 import { wakePool } from "./work";
 import { applyHistoricalSongDedupe, previewHistoricalSongDedupe } from "../../utils/historicalSongDedupe";
-import { lockR2HardDelete, unlockR2HardDelete } from "../../utils/storageTrash";
 
 export const maintenanceRoutes = new Hono<{
   Bindings: Env;
@@ -340,61 +339,38 @@ maintenanceRoutes.get("/maintenance/webdavThroughput",
   });
 });
 
-// ---------------------------------------------------------------------------
-// GET /edgesonic/maintenance/orphanSongs
-// ---------------------------------------------------------------------------
-// "Orphan" = a song_masters row still parked under the /files/upload
-// placeholder bucket (artist_id='unknown-artist' OR album_id='pending-uploads'
-// — see files.ts's upload handler). applyMetadataResult (metadataApply.ts)
-// is supposed to relink these to real artist/album once the browser worker
-// pool parses tags, but it unconditionally sets tag_scanned=1 even when the
-// parse came back empty (no usable tags) — so a file with no embedded
-// metadata at all gets permanently stuck here indistinguishable from
-// "still waiting to be scanned" without checking tag_scanned itself. This
-// endpoint surfaces the whole stuck bucket so an admin can retry the scan
-// (via the existing /tag/rescan) or just delete the dead weight.
-//
-// Response: { ok: true, songs: [{ masterId, title, createdAt, instanceCount,
-//   suffix, totalSize, tagScanned, missing }] }
-//  - tagScanned/missing are MAX() across a master's instances — "worst case"
-//    (any instance still unscanned, or gone missing, surfaces as such).
-maintenanceRoutes.get("/maintenance/orphanSongs",
-  permissionMiddleware("maintenance_cleanup"),
-  async (c) => {
-  const env = c.env as Env;
-  // Two kinds of orphans:
-  //   1. upload-bucket masters left under the 'unknown-artist' /
-  //      'pending-uploads' placeholders (the original scope of this tool);
-  //   2. "ghost" masters with metadata but NO song_instances rows — every
-  //      stream returns 404 even though the song shows up in search/album
-  //      listings. Usually a leftover from an interrupted scan or a
-  //      Subsonic clone whose instance rows were later reclaimed. Flagged
-  //      with ghost=true so the UI can distinguish them from bucket orphans.
-  const rows = (await env.DB.prepare(
+const ORPHAN_CONDITION = `(
+    sm.artist_id = 'unknown-artist' OR sm.album_id = 'pending-uploads'
+    OR NOT EXISTS (SELECT 1 FROM song_instances WHERE master_id = sm.id)
+  ) AND NOT EXISTS (
+    SELECT 1 FROM song_instances archived
+    JOIN storage_entries entry ON entry.instance_id = archived.id
+    WHERE archived.master_id = sm.id AND entry.source_id = 'r2-trash'
+  )`;
+
+maintenanceRoutes.get("/maintenance/orphanSongs", permissionMiddleware("maintenance_cleanup"), async (c) => {
+  const rows = (await c.env.DB.prepare(
     `SELECT sm.id AS master_id, sm.title, sm.album_id, sm.artist_id, sm.created_at,
             COUNT(si.id) AS instance_count,
             MIN(si.suffix) AS suffix,
             COALESCE(SUM(si.size), 0) AS total_size,
             MAX(si.tag_scanned) AS tag_scanned,
-            MAX(si.missing) AS missing,
-            MAX(CASE WHEN si.storage_uri LIKE 'r2://objects/%' THEN 1 ELSE 0 END) AS native_r2
+            MAX(si.missing) AS missing
      FROM song_masters sm
      LEFT JOIN song_instances si ON si.master_id = sm.id
-     WHERE sm.artist_id = 'unknown-artist' OR sm.album_id = 'pending-uploads'
-        OR NOT EXISTS (SELECT 1 FROM song_instances WHERE master_id = sm.id)
+     WHERE ${ORPHAN_CONDITION}
      GROUP BY sm.id
-     ORDER BY sm.created_at DESC
+     ORDER BY sm.created_at DESC, sm.id
      LIMIT 200`,
   ).all<{
     master_id: string; title: string; album_id: string; artist_id: string; created_at: number;
     instance_count: number; suffix: string | null; total_size: number;
-    tag_scanned: number | null; missing: number | null; native_r2: number;
+    tag_scanned: number | null; missing: number | null;
   }>()).results;
-  const archived = await archivedOrphanMasters(env.DB, rows.filter(row => row.native_r2).map(row => row.master_id));
 
   return c.json({
     ok: true,
-    songs: rows.filter(row => !archived.has(row.master_id)).map((r) => ({
+    songs: rows.map((r) => ({
       masterId: r.master_id,
       title: r.title,
       albumId: r.album_id,
@@ -410,110 +386,36 @@ maintenanceRoutes.get("/maintenance/orphanSongs",
   });
 });
 
-async function archivedOrphanMasters(db: D1Database, masterIds: string[]): Promise<Set<string>> {
-  if (!masterIds.length) return new Set();
-  const { results } = await db.prepare(
-    `SELECT DISTINCT si.master_id FROM song_instances si
-      JOIN storage_entries e ON e.instance_id = si.id AND e.source_id = 'r2-trash'
-      WHERE si.master_id IN (SELECT value FROM json_each(?))`,
-  ).bind(JSON.stringify(masterIds)).all<{ master_id: string }>();
-  return new Set(results.map(row => row.master_id));
-}
-
-// ---------------------------------------------------------------------------
-// POST /edgesonic/maintenance/orphanSongs/delete  body: { masterIds: string[] }
-// ---------------------------------------------------------------------------
-// Deletes the underlying storage object(s) for every instance of each given
-// master (best-effort — a storage-side failure doesn't block the D1 cleanup,
-// mirroring /files/delete's "the DB record is the source of truth" stance),
-// then the song_instances rows, then the song_masters row itself. Does NOT
-// touch the shared 'unknown-artist'/'pending-uploads' placeholder rows —
-// they're a reusable bucket for future uploads (INSERT OR IGNORE recreates
-// them on demand), not per-song state.
-//
-// Only r2:// and webdav:// instances can come from the upload path this
-// endpoint is meant to clean up; any other scheme (url/subsonic — external,
-// read-only mounts) just gets its D1 rows dropped, no storage call.
-//
-// Response: { ok: true, deleted, failed, items: [{ masterId, ok, error? }] }
-const ORPHAN_DELETE_MAX = 200;
-maintenanceRoutes.post("/maintenance/orphanSongs/delete",
-  permissionMiddleware("delete"),
-  async (c) => {
-  const env = c.env as Env;
+maintenanceRoutes.post("/maintenance/orphanSongs/delete", permissionMiddleware("delete"), async (c) => {
+  const db = c.env.DB;
   const body = await c.req.json<{ masterIds?: string[] }>().catch(() => ({ masterIds: [] as string[] }));
-  const masterIds = (body.masterIds || []).slice(0, ORPHAN_DELETE_MAX);
-  if (masterIds.length === 0) {
-    return c.json({ ok: false, error: "Missing masterIds" }, 400);
+  if (!Array.isArray(body?.masterIds) || !body.masterIds.length || body.masterIds.length > 200
+    || body.masterIds.some(id => typeof id !== "string" || !id)) {
+    return c.json({ ok: false, error: "Expected 1–200 song IDs" }, 400);
   }
 
   const items: Array<{ masterId: string; ok: boolean; error?: string }> = [];
-  for (const masterId of masterIds) {
-    const locked = new Set<string>();
-    let deletionStarted = false;
+  for (const masterId of new Set(body.masterIds)) {
     try {
-      const master = await env.DB.prepare("SELECT album_id FROM song_masters WHERE id = ?")
-        .bind(masterId).first<{ album_id: string }>();
-      const instances = (await env.DB.prepare(
-        "SELECT storage_uri FROM song_instances WHERE master_id = ?",
-      ).bind(masterId).all<{ storage_uri: string }>()).results;
-      const nativeR2 = instances.filter(inst => inst.storage_uri.startsWith("r2://objects/"));
-      if (nativeR2.length) {
-        if ((await archivedOrphanMasters(env.DB, [masterId])).has(masterId)) {
-          throw new Error("This song has an entry in the trash");
-        }
-        for (const inst of nativeR2) {
-          const key = inst.storage_uri.slice("r2://".length);
-          const object = await env.DB.prepare("SELECT id FROM storage_objects WHERE physical_key = ?")
-            .bind(key).first<{ id: string }>();
-          if (!object || locked.has(object.id)) continue;
-          if (!await lockR2HardDelete(env.DB, object.id, { masterId })) {
-            throw new Error("A file is shared, in the trash, or being changed");
-          }
-          locked.add(object.id);
-        }
+      // Metadata may have arrived since the maintenance list was opened.
+      const master = await db.prepare(
+        `SELECT sm.album_id FROM song_masters sm WHERE sm.id = ? AND ${ORPHAN_CONDITION}`,
+      ).bind(masterId).first<{ album_id: string }>();
+      if (!master) throw new Error("Song is no longer eligible for cleanup");
+      const { results } = await db.prepare("SELECT id FROM song_instances WHERE master_id = ?")
+        .bind(masterId).all<{ id: string }>();
+      for (const instance of results) {
+        const failure = (await retireInstance(c.env, instance.id)).find(result => !result.ok);
+        if (failure) throw new Error(failure.error || "Could not remove song file");
       }
-
-      deletionStarted = true;
-      for (const inst of instances) {
-        try {
-          if (inst.storage_uri.startsWith("r2://")) {
-            await env.MUSIC_BUCKET.delete(inst.storage_uri.substring("r2://".length));
-          } else if (inst.storage_uri.startsWith("webdav://")) {
-            const rest = inst.storage_uri.substring("webdav://".length);
-            const slash = rest.indexOf("/");
-            const path = slash >= 0 ? rest.substring(slash + 1) : "";
-            const creds = await getSourceCredentials(env.DB, "webdav", env);
-            if (creds) {
-              const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-              const fullUrl = `${creds.baseUrl.replace(/\/$/, "")}/${encodedPath}`;
-              await fetch(fullUrl, {
-                method: "DELETE",
-                headers: { Authorization: `Basic ${btoa(`${creds.username}:${creds.password}`)}` },
-              });
-            }
-          }
-        } catch (e) {
-          // Storage-side failure is logged but doesn't block the D1 cleanup
-          // below — a file that's already gone (the common orphan case)
-          // would otherwise permanently block deleting the dead DB rows.
-          console.error(`[orphanSongs/delete] storage delete failed for ${inst.storage_uri}:`, e);
-        }
-      }
-
-      await env.DB.batch([
-        env.DB.prepare("DELETE FROM song_instances WHERE master_id = ?").bind(masterId),
-        env.DB.prepare("DELETE FROM song_masters WHERE id = ?").bind(masterId),
-        env.DB.prepare(
-          "DELETE FROM albums WHERE id = ? AND id != 'pending-uploads' AND NOT EXISTS (SELECT 1 FROM song_masters WHERE album_id = albums.id)",
-        ).bind(master?.album_id ?? null),
+      const [removed] = await db.batch([
+        db.prepare(`DELETE FROM song_masters WHERE id = ?
+          AND NOT EXISTS (SELECT 1 FROM song_instances WHERE master_id = song_masters.id)`).bind(masterId),
+        ...albumAggregateStatements(db, master.album_id),
       ]);
-      for (const objectId of locked) await unlockR2HardDelete(env.DB, objectId);
+      if (!removed.meta.changes) throw new Error("Song changed during cleanup");
       items.push({ masterId, ok: true });
     } catch (e) {
-      if (!deletionStarted) {
-        for (const objectId of locked) await unlockR2HardDelete(env.DB, objectId).catch(() => {});
-      }
       items.push({ masterId, ok: false, error: e instanceof Error ? e.message : String(e) });
     }
   }

@@ -8,13 +8,13 @@ export const TRASHED_SONGS = `SELECT hidden.master_id
 
 export const VISIBLE_SONGS = `(SELECT sm.* FROM song_masters sm WHERE sm.id NOT IN (${TRASHED_SONGS}))`;
 
-// Recount affected albums only, keeping catalog totals intact for a later restore.
+// Pending uploads have no settled album totals until their tags are processed.
 export const VISIBLE_ALBUMS = `(WITH hidden AS MATERIALIZED (${TRASHED_SONGS}),
   affected AS (
     SELECT sm.album_id, COUNT(*) FILTER (WHERE sm.id NOT IN hidden) AS songs,
            COALESCE(SUM(sm.duration) FILTER (WHERE sm.id NOT IN hidden), 0) AS duration
       FROM song_masters sm
-     WHERE sm.album_id IN (SELECT album_id FROM song_masters WHERE id IN hidden)
+     WHERE sm.album_id IN (SELECT 'pending-uploads' UNION ALL SELECT album_id FROM song_masters WHERE id IN hidden)
      GROUP BY sm.album_id
   )
   SELECT al.id, al.name, al.sort_name, al.year, al.genre, al.cover_r2_key,
@@ -22,7 +22,7 @@ export const VISIBLE_ALBUMS = `(WITH hidden AS MATERIALIZED (${TRASHED_SONGS}),
          COALESCE(adjusted.duration, al.duration) AS duration,
          al.size, al.compilation, al.created_at, al.updated_at
     FROM albums al LEFT JOIN affected adjusted ON adjusted.album_id = al.id
-   WHERE adjusted.songs IS NULL OR adjusted.songs > 0)`;
+   WHERE adjusted.songs > 0 OR (adjusted.songs IS NULL AND al.id <> 'pending-uploads'))`;
 
 // Standalone artist records remain searchable even when they have no recordings yet.
 export const VISIBLE_ARTISTS = `(WITH hidden AS MATERIALIZED (${TRASHED_SONGS}),

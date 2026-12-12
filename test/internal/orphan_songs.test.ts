@@ -87,7 +87,12 @@ function buildDb(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT);
+    CREATE TABLE albums (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, song_count INTEGER,
+      duration INTEGER, size INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE album_display_groups (id TEXT PRIMARY KEY);
+    CREATE TABLE album_display_group_members (group_id TEXT, album_id TEXT);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY,
       album_id TEXT NOT NULL,
@@ -100,6 +105,8 @@ function buildDb(): DatabaseSync {
     CREATE TABLE song_instances (
       id TEXT PRIMARY KEY,
       master_id TEXT NOT NULL,
+      storage_object_id TEXT,
+      parent_instance_id TEXT,
       source_id TEXT NOT NULL,
       source_type TEXT DEFAULT 'original',
       storage_uri TEXT NOT NULL,
@@ -110,6 +117,13 @@ function buildDb(): DatabaseSync {
       tag_scanned INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER DEFAULT 0,
       updated_at INTEGER DEFAULT 0
+    );
+    CREATE TABLE storage_entries (id TEXT PRIMARY KEY, source_id TEXT, instance_id TEXT, kind TEXT, object_id TEXT);
+    CREATE TABLE storage_objects (id TEXT PRIMARY KEY, physical_key TEXT, legacy_key TEXT);
+    CREATE TABLE transcode_jobs (instance_id TEXT, output_instance_id TEXT);
+    CREATE TABLE work_queue (
+      task_type TEXT, status TEXT, claimed_by TEXT, claimed_at INTEGER, heartbeat_at INTEGER,
+      error_message TEXT, payload TEXT
     );
     CREATE TABLE user_permissions (
       level INTEGER NOT NULL,
