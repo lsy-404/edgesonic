@@ -124,10 +124,10 @@ pnpm dlx wrangler@4.142.0 d1 create <project-name>-db          # note the printe
 pnpm dlx wrangler@4.142.0 r2 bucket create <project-name>-storage
 ```
 
-D1/R2 are the only resources that need explicit creation. The Durable Object binding (Sandbox
-transcoder container) is declarative — it's already in `wrangler.toml.example`'s
-`[[durable_objects.bindings]]` / `[[migrations]]` blocks and activates automatically on first
-`wrangler deploy`, no separate step needed.
+Only D1 and R2 need explicit creation. The template declares the Durable Object classes
+and bindings for background work, karaoke and media processing. Keep `WORK_COORDINATOR`
+bound to `WorkCoordinator` so R2 and S3 scans can continue after the browser closes.
+For a fresh deployment use the template's [declarative class exports](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/).
 
 ### 3.3 Fill in `wrangler.toml`
 
@@ -140,6 +140,8 @@ Replace these placeholders in `wrangler.toml` with the values gathered above:
 | Placeholder | Value |
 |---|---|
 | `name = "edgesonic"` | project name from step 2 |
+| `WORKER_NAME = "edgesonic"` | same project name, used for schedules and database recovery |
+| `database_name = "edgesonic-db"` | D1 database name from step 3.2 |
 | `<YOUR_CLOUDFLARE_ACCOUNT_ID>` | account id from step 2's `wrangler whoami` |
 | `<YOUR_D1_DATABASE_ID>` | `database_id` printed by `wrangler d1 create` |
 | `<YOUR_R2_BUCKET_NAME>` | the R2 bucket name you just created |
@@ -177,8 +179,9 @@ own resource scope — add **both** groups below, do **not** create two separate
 
 - **Permission group 1 — Workers (Account scope)**: add **Workers CI**, **Workers Containers**,
   **Workers Observability**, and **Workers Scripts** (choose *Edit* where offered).
+  For SQL export and point-in-time restore in Settings, also grant **D1 Edit** on this account.
 - **Permission group 2 — R2 (Bucket scope)**: add **Workers R2 Storage Bucket Item Read** and scope
-  it to the bucket from step 3.2 (`<project-name>-music`).
+  it to the bucket from step 3.2 (`<project-name>-storage`).
 
 Continue to summary → **Create Token**. Cloudflare then shows **three** values on the final page,
 each shown only once:

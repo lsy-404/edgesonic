@@ -110,7 +110,7 @@ function setupSchema(sqlite: DatabaseSync, opts: { guestEnabled: boolean }): voi
     CREATE TABLE sessions (
       id TEXT PRIMARY KEY, username TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
       user_agent TEXT, expires_at INTEGER NOT NULL, created_at INTEGER DEFAULT 0,
-      auth_source TEXT NOT NULL DEFAULT 'local'
+      auth_source TEXT NOT NULL DEFAULT 'local', sso_issuer TEXT
     );
     CREATE TABLE subsonic_credentials (
       id TEXT PRIMARY KEY, username TEXT NOT NULL, password TEXT NOT NULL,

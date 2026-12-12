@@ -15,8 +15,9 @@
 
 import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
-import { useAuth, parseXmlAttrs } from "../api";
+import { currentOfflineOwner, offlineOwner, useAuth, parseXmlAttrs } from "../api";
 import { preloadTrack } from "../lib/trackPrefetch";
+import { offlineCatalogSnapshot, offlinePlaybackBlob, refreshOfflineCatalog, type OfflinePlaybackReference } from "../lib/offlineLibrary";
 import { getCachedTrack, putCachedTrack, deleteCachedTrack } from "../lib/audioCache";
 import { setPlaybackActive } from "../lib/requestBudget";
 import { beginAudioRequest, beginRequest, describeAudio, endAudioRequest } from "../lib/netDiag";
@@ -40,6 +41,7 @@ export interface Track {
   artist: string;
   album: string;
   streamUrl?: string;
+  offline?: OfflinePlaybackReference;
   fileLocation?: { source: string; path: string; name: string };
   coverArt?: string;
   duration: number;
@@ -199,6 +201,7 @@ export const usePlayerStore = defineStore("player", () => {
   watch(() => current.value?.id, () => listeningProgress.reset());
 
   async function reportListening(track: Track) {
+    if (track.offline) return;
     const id = listeningReportId(track);
     if (!id) return;
     try {
@@ -327,8 +330,10 @@ export const usePlayerStore = defineStore("player", () => {
 
   async function tryLocalCoverFrom(blob: Blob, trackId: string) {
     if (localCoverUrl.value || coverMissingTrackId !== trackId) return;
+    const offline = current.value?.offline;
     const pic = await extractEmbeddedCover(blob);
     if (!pic || coverMissingTrackId !== trackId || current.value?.id !== trackId) return;
+    if (offline && (current.value.offline !== offline || currentOfflineOwner() !== offline.owner)) return;
     localCoverUrl.value = URL.createObjectURL(pic);
     console.info("[Player] cover 404 → embedded art extracted from buffered audio", { trackId, size: pic.size, type: pic.type });
   }
@@ -343,6 +348,7 @@ export const usePlayerStore = defineStore("player", () => {
       await tryLocalCoverFrom(inMemory, tr.id);
       if (localCoverUrl.value) return;
     }
+    if (tr.offline) return;
     const cached = await getCachedTrackAtOrAboveQuality(tr.id);
     if (cached) await tryLocalCoverFrom(cached.blob, tr.id);
   }
@@ -1034,6 +1040,10 @@ export const usePlayerStore = defineStore("player", () => {
       } : e, describeAudio(el));
       if (el === active) {
         playing.value = false;
+        if (current.value?.offline) {
+          showError(i18n.global.t("offline.errors.invalidMedia"));
+          return;
+        }
         const code = el.error?.code;
         if (failedSrc && (code === 2 || code === 3 || code === 4)) {
           fallbackAfterMediaError(el, failedSrc, shouldPlay);
@@ -1110,7 +1120,7 @@ export const usePlayerStore = defineStore("player", () => {
     const nextTrack = queue.value[ni];
     if (!nextTrack || prefetchedTrackId === nextTrack.id) return;
     prefetchedTrackId = nextTrack.id;
-    if (nextTrack.streamUrl) return;
+    if (nextTrack.streamUrl || nextTrack.offline) return;
     const { authFetch, coverArtUrl, username } = useAuth();
     preloadTrack(nextTrack, { authFetch, coverArtUrl, scope: username.value });
   }
@@ -1123,6 +1133,7 @@ export const usePlayerStore = defineStore("player", () => {
     if (preloaded?.index === ni) return;
     invalidatePreload();
     const nextTrack = queue.value[ni];
+    if (nextTrack.offline) return;
     const el = inactiveEl();
     resetFallbackState(el);
     pauseInternally(el);
@@ -1194,6 +1205,33 @@ export const usePlayerStore = defineStore("player", () => {
       const trackId = track.id;
       targetEl.removeAttribute("src");
       targetEl.load();
+      if (track.offline) {
+        const reference = track.offline;
+        const stillCurrent = () => active === targetEl && current.value?.id === trackId
+          && current.value.offline === reference && currentOfflineOwner() === reference.owner;
+        void (async () => {
+          const stored = await offlinePlaybackBlob(reference, trackId);
+          if (!stillCurrent()) return;
+          if (!stored) {
+            playing.value = false;
+            showError(i18n.global.t("offline.missingTrack"));
+            void refreshOfflineCatalog();
+            return;
+          }
+          const blob = await normalizePlayableBlob(stored);
+          if (!stillCurrent()) return;
+          const resumeAt = _pendingRestoreTime ?? 0;
+          _pendingRestoreTime = null;
+          targetEl.volume = volume.value;
+          coverMissingTrackId = trackId;
+          playPreparedBlob(targetEl, blob, resumeAt, autoplay, "background");
+        })().catch(() => {
+          if (!stillCurrent()) return;
+          playing.value = false;
+          showError(i18n.global.t("offline.errors.invalidMedia"));
+        });
+        return;
+      }
       if (track.streamUrl) {
         beginAudioRequest(targetEl, "audio-stream", track.streamUrl);
         targetEl.src = track.streamUrl;
@@ -1443,6 +1481,7 @@ export const usePlayerStore = defineStore("player", () => {
     queue.value = [];
     index.value = -1;
     playing.value = false;
+    clearLocalCover();
     clearMediaSession();
     currentTime.value = 0;
     duration.value = 0;
@@ -1459,6 +1498,11 @@ export const usePlayerStore = defineStore("player", () => {
    * libraryId a file-backed track can no longer look up its star.
    */
   function _saveQueueAndIndex() {
+    if (queue.value.some((track) => track.offline)) {
+      playbackStorage.removeItem("edgesonic:queue");
+      playbackStorage.removeItem("edgesonic:currentIndex");
+      return;
+    }
     const slim = queue.value.map((t) => ({
       id: t.id, title: t.title, artist: t.artist, album: t.album,
       ...(t.coverArt !== undefined ? { coverArt: t.coverArt } : {}),
@@ -1495,6 +1539,44 @@ export const usePlayerStore = defineStore("player", () => {
       }
     }
   } catch { /* corrupt localStorage — skip silently */ }
+
+  watch(offlineOwner, (owner) => {
+    if (queue.value.some((track) => track.offline && track.offline.owner !== owner)) clear();
+  }, { flush: "sync" });
+
+  watch(offlineCatalogSnapshot, (snapshot) => {
+    if (!snapshot || !queue.value.some((track) => track.offline?.owner === snapshot.owner)) return;
+    const { collections, savedTracks } = snapshot.data;
+    const members = new Map(collections.map((collection) => [collection.key, new Set(collection.tracks.map((track) => track.id))]));
+    const retained: Track[] = [];
+    const remap = new Map<number, number>();
+    for (const [previous, track] of queue.value.entries()) {
+      const reference = track.offline;
+      if (reference?.owner === snapshot.owner && (!savedTracks.has(track.id) || !members.get(reference.key)?.has(track.id))) continue;
+      remap.set(previous, retained.length);
+      retained.push(track);
+    }
+    if (retained.length === queue.value.length) return;
+    if (retained.length === 0) {
+      clear();
+      return;
+    }
+
+    const previous = index.value;
+    const currentIndex = remap.get(previous);
+    const subsequent = [...remap.keys()].find((position) => position > previous);
+    const autoplay = playing.value;
+    invalidatePreload();
+    _shuffleOrder = _shuffleOrder.flatMap((position) => remap.get(position) ?? []);
+    queue.value = retained;
+    index.value = currentIndex ?? (subsequent === undefined ? 0 : remap.get(subsequent)!);
+    if (currentIndex === undefined) {
+      listeningProgress.reset();
+      _pendingRestoreTime = null;
+      clearLocalCover();
+      loadCurrent(autoplay);
+    }
+  }, { flush: "sync" });
 
   // Persist queue + index whenever either changes (deep: array mutations included).
   watch([queue, index], _saveQueueAndIndex, { deep: true });

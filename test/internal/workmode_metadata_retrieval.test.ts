@@ -37,7 +37,7 @@ function makeDb() {
     CREATE TABLE song_instances (id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_type TEXT DEFAULT 'original',
       storage_uri TEXT NOT NULL, source_etag TEXT, missing INTEGER DEFAULT 0, suffix TEXT, size INTEGER DEFAULT 0,
       tag_scanned INTEGER DEFAULT 1, created_at INTEGER DEFAULT 0, FOREIGN KEY(master_id) REFERENCES song_masters(id));
-    CREATE TABLE storage_entries (id TEXT PRIMARY KEY, path TEXT, kind TEXT, instance_id TEXT);
+    CREATE TABLE storage_entries (id TEXT PRIMARY KEY, source_id TEXT NOT NULL DEFAULT 'r2-local', path TEXT, kind TEXT, instance_id TEXT);
     CREATE TABLE song_artists (song_id TEXT, artist_id TEXT, position INTEGER, PRIMARY KEY(song_id, artist_id));
     INSERT INTO artists VALUES ('ar-unknown', 'Unknown Artist', 'unknown artist', 1, 1);
     INSERT INTO artists VALUES ('ar-known', 'Known Artist', 'known artist', 1, 1);
@@ -52,7 +52,7 @@ function makeDb() {
       ('si-a', 'sg-a', 'r2://music/a.flac', 'etag-a', 'flac', 1),
       ('si-b', 'sg-b', 'r2://music/b.flac', 'etag-b', 'flac', 1),
       ('si-known', 'sg-known', 'r2://music/known.flac', 'etag-k', 'flac', 1);
-    INSERT INTO storage_entries VALUES
+    INSERT INTO storage_entries (id, path, kind, instance_id) VALUES
       ('se-a', 'Artist/专辑/Folder A/01 Track A.flac', 'file', 'si-a'),
       ('se-b', 'Artist/专辑/Folder B/01 Track B.flac', 'file', 'si-b'),
       ('se-k', 'Known Record/01 Known Track.flac', 'file', 'si-known');

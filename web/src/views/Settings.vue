@@ -14,6 +14,7 @@ import { libraryLoadMode } from "../lib/libraryPrefs";
 import type { LibraryLoadMode } from "../lib/librarySearch";
 import { audioCacheStats, clearAudioCache, audioCacheMaxMb, setAudioCacheMaxMb } from "../lib/audioCache";
 import PermissionsMatrix from "../components/PermissionsMatrix.vue";
+import DatabaseRecovery from "../components/DatabaseRecovery.vue";
 import Icon from "../components/Icon.vue";
 import { FluentSelect, FluentSwitch } from "@platform-kit/fluent/vue";
 import { useWorkSocket } from "../stores/workSocket";
@@ -2201,7 +2202,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <hr style="margin: 0.8rem 0; border: none; border-top: 1px dashed var(--color-border-subtle)" />
+          <DatabaseRecovery v-if="isSuperAdmin" :configured="cfStatus.configured" />
 
           <!-- Worker updates -->
           <div class="sub-header" style="margin-top: 0.3rem">

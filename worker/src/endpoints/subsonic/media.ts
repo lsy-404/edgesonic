@@ -16,6 +16,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { createQueries } from "../../db/queries";
+import { VISIBLE_SONGS } from "../../db/visibility";
 import { parseStorageUri } from "../../adapters/index";
 import { createR2Adapter } from "../../adapters/r2";
 import { urlAdapter } from "../../adapters/url";
@@ -683,7 +684,7 @@ const getCoverArtHandler = async (c: Context) => {
     if (!album) {
       const songId = prefix === "al-" ? entityId : id;
       const song = await env.DB
-        .prepare("SELECT album_id, cover_r2_key FROM song_masters WHERE id = ?")
+        .prepare(`SELECT album_id, cover_r2_key FROM ${VISIBLE_SONGS} WHERE id = ?`)
         .bind(songId)
         .first<{ album_id: string; cover_r2_key: string | null }>();
       if (song) {

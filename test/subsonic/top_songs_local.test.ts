@@ -95,6 +95,9 @@ function buildDb(opts: { lastfmKey: string }) {
       PRIMARY KEY (song_id, artist_id)
     );
     -- Song listings LEFT JOIN the preferred instance for physical fields.
+    CREATE TABLE storage_entries (
+      id TEXT PRIMARY KEY, source_id TEXT NOT NULL, instance_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL
+    );
     CREATE TABLE song_instances (
       id TEXT PRIMARY KEY, master_id TEXT NOT NULL, storage_uri TEXT NOT NULL DEFAULT '',
       suffix TEXT DEFAULT '', content_type TEXT, bit_rate INTEGER, size INTEGER,

@@ -21,14 +21,14 @@ import { createQueries } from "../../db/queries";
 import { getFeatureString } from "../../utils/features";
 import { dispatchWorkBatch } from "../edgesonic/work";
 import { importLrcOnScan } from "../../utils/lrcSidecar";
-import { R2_BUILTIN_ID, synthesizeR2Row } from "./sources";
-import { registerR2Object } from "../../utils/storageResolver";
-import { normalizeSuffix } from "../../utils/storageObjects";
-import { isVideoSuffix, syncScannedVideos } from "../../media/videos";
+import { syncScannedVideos } from "../../media/videos";
+import { getObjectScanSources, materializeR2ScanSource, requestObjectScanWork, runObjectScan } from "../../utils/objectScan";
+import { enqueueObjectScan, readyObjectScanJobs, type ObjectScanOptions,
+  type R2ScanSource, type S3ScanSource } from "../../utils/objectScanState";
+import { AUDIO_EXT, extOf, guessFromPath } from "../../utils/scanMetadata";
 
 export const scanRoutes = new Hono();
 
-const AUDIO_EXT = new Set(["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "ape", "wma", "aiff", "alac", "dsf"]);
 // Workers cap subrequests per invocation; leave headroom for D1/KV traffic.
 const MAX_DAV_REQUESTS = 40;
 // Update scan_jobs.scanned_items every N inserts so getScanStatus stays fresh.
@@ -52,16 +52,6 @@ interface SourceRow {
   password: string | null;
   root_path: string | null;
   // 'library' (default) | 'sync_only' (scan but skip DB inserts)
-  mode?: string | null;
-}
-
-interface S3ScanSourceRow {
-  id: string;
-  base_url: string;
-  username: string | null;
-  password: string | null;
-  root_path: string | null;
-  region: string | null;
   mode?: string | null;
 }
 
@@ -91,113 +81,58 @@ async function markMissing(db: D1Database, ids: string[], now: number): Promise<
   }
 }
 
-// Kick off a WebDAV and/or S3 scan. The actual work runs inside ctx.waitUntil
-// so the HTTP response returns immediately; clients poll /rest/getScanStatus for
-// progress / completion. Each invocation creates one scan_jobs row per source.
-// GET /rest/startScan[?id=<sourceId>]
 export const startScanHandler = async (c: import("hono").Context): Promise<Response> => {
   const env = c.env as Env;
   const db = env.DB;
   const onlyId = c.req.query("id");
+  const queries = createQueries(db);
+  const [dav, objects] = await Promise.all([
+    db.prepare(
+      `SELECT id, base_url, username, password, root_path, mode FROM storage_sources
+       WHERE type = 'webdav' AND enabled = 1 ${onlyId ? "AND id = ?" : ""}`,
+    ).bind(...(onlyId ? [onlyId] : [])).all<SourceRow>(),
+    getObjectScanSources(db, onlyId),
+  ]);
+  const forceQuery = (c.req.query("force") || "").toLowerCase();
+  const force = forceQuery === "1" || forceQuery === "true";
+  const etagCheck = !force && (await getFeatureString(env, "scan_etag_check", "1")) !== "0";
+  const dispatchToWorkerPool = (await getFeatureString(env, "worker_pool_enabled", "1")) !== "0";
+  const options = { etagCheck, dispatchToWorkerPool };
 
-  // Query WebDAV sources
-  const davSources = (await db.prepare(
-    `SELECT id, base_url, username, password, root_path, mode FROM storage_sources
-     WHERE type = 'webdav' AND enabled = 1 ${onlyId ? "AND id = ?" : ""}`
-  ).bind(...(onlyId ? [onlyId] : [])).all<SourceRow>()).results;
-
-  const s3Sources = (await db.prepare(
-    `SELECT id, base_url, username, password, root_path, region, mode FROM storage_sources
-     WHERE type = 's3' AND enabled = 1 ${onlyId ? "AND id = ?" : ""}`
-  ).bind(...(onlyId ? [onlyId] : [])).all<S3ScanSourceRow>()).results;
-
-  // R2 is scanned via the native MUSIC_BUCKET binding, not HTTP, so it has
-  // no base_url/credentials to select — just id/mode. Only requested when
-  // onlyId is unset (scan-all) or explicitly targets the built-in id; a real
-  // 'r2' row (created the first time an admin edits it, see sources.ts)
-  // wins over the synthetic default so a saved mode='sync_only' is honored.
-  const r2Real = (await db.prepare(
-    `SELECT id, mode FROM storage_sources WHERE type = 'r2' AND enabled = 1 ${onlyId ? "AND id = ?" : ""}`
-  ).bind(...(onlyId ? [onlyId] : [])).all<{ id: string; mode: string | null }>()).results;
-  const r2Sources: Array<{ id: string; mode: string | null }> = r2Real.length > 0
-    ? r2Real
-    : (!onlyId || onlyId === R2_BUILTIN_ID) ? [{ id: synthesizeR2Row().id, mode: synthesizeR2Row().mode }] : [];
-
-  // scan_jobs.source_id has a real FOREIGN KEY to storage_sources(id) — the
-  // synthetic R2 fallback above only exists in memory (see sources.ts
-  // synthesizeR2Row), so the scan_jobs INSERT a few lines down would fail
-  // with SQLITE_CONSTRAINT_FOREIGNKEY the first time anyone scans R2 before
-  // ever having saved a real edit for it. Materialize the row here, before
-  // any scan_jobs row can reference it — asyncScanR2Source's own upsert
-  // (further down) then just updates last_sync on an already-real row.
-  if (r2Real.length === 0 && r2Sources.length > 0) {
-    const now = Math.floor(Date.now() / 1000);
-    const defaults = synthesizeR2Row();
-    await db.prepare(
-      `INSERT INTO storage_sources (id, type, name, base_url, root_path, mode, enabled, created_at, updated_at)
-       VALUES (?, 'r2', ?, '', '', ?, 1, ?, ?)
-       ON CONFLICT(id) DO NOTHING`
-    ).bind(defaults.id, defaults.name, defaults.mode, now, now).run();
+  const jobs: Array<{ id: string; source_id: string }> = [];
+  const objectJobs: string[] = [];
+  for (const src of objects) {
+    const jobId = await enqueueObjectScan(db, src, options);
+    if (jobId) {
+      jobs.push({ id: jobId, source_id: src.id });
+      objectJobs.push(jobId);
+    }
   }
-
-  if (davSources.length === 0 && s3Sources.length === 0 && r2Sources.length === 0) {
+  for (const src of dav.results) {
+    const id = "sj-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
+    await queries.insertScanJob({ id, sourceId: src.id });
+    jobs.push({ id, source_id: src.id });
+    c.executionCtx.waitUntil(asyncScanSource(db, src, id, { ...options, env }));
+  }
+  if (jobs.length === 0) {
     return c.text(subsonicError(70, "No enabled WebDAV, S3 or R2 source to scan"), 404, {
       "Content-Type": "application/xml; charset=UTF-8",
     });
   }
-
-  const queries = createQueries(db);
-  const jobs: Array<{ id: string; source_id: string }> = [];
-
-  // Insert scan_jobs rows synchronously so getScanStatus immediately sees them
-  // as running; the actual scan runs in ctx.waitUntil.
-  for (const src of [...davSources, ...s3Sources, ...r2Sources]) {
-    const jobId = "sj-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16);
-    await queries.insertScanJob({ id: jobId, sourceId: src.id });
-    jobs.push({ id: jobId, source_id: src.id });
+  if (objectJobs.length) {
+    c.executionCtx.waitUntil(requestObjectScanWork(env, objectJobs).catch((error) => {
+      console.error("could not start object scans:", error);
+    }));
   }
 
-  // snapshot; KV-fronted feature_strings makes this cheap.
-  // ETag short-circuit so every existing instance hits path 2 (UPDATE +
-  // tag_scanned=0). UX: scan button Shift+click → user feels work happening
-  // when an otherwise-identical second scan would have skipped every row.
-  const forceQuery = (c.req.query("force") || "").toLowerCase();
-  const force = forceQuery === "1" || forceQuery === "true";
-  const etagCheck = force ? false : (await getFeatureString(env, "scan_etag_check", "1")) !== "0";
-  // gets a `metadata` task pushed into work_queue so opted-in browsers will
-  // parse the tags. The scan job itself is unchanged — the dispatch happens
-  // after asyncScanSource finishes flushing its INSERT/UPDATE batch.
-  const workerPoolEnabled = (await getFeatureString(env, "worker_pool_enabled", "1")) !== "0";
-
-  // ctx.waitUntil keeps the Worker alive until the scan finishes (subject to
-  // platform CPU/wall caps); the response below returns right away.
-  const exec = c.executionCtx;
-  let jobIdx = 0;
-  for (const src of davSources) {
-    const job = jobs[jobIdx++];
-    exec.waitUntil(asyncScanSource(db, src, job.id, { etagCheck, dispatchToWorkerPool: workerPoolEnabled, env }));
-  }
-  for (const src of s3Sources) {
-    const job = jobs[jobIdx++];
-    exec.waitUntil(asyncScanS3Source(env, db, src, job.id, { etagCheck, dispatchToWorkerPool: workerPoolEnabled }));
-  }
-  for (const src of r2Sources) {
-    const job = jobs[jobIdx++];
-    exec.waitUntil(asyncScanR2Source(env, db, src, job.id, { etagCheck, dispatchToWorkerPool: workerPoolEnabled }));
-  }
-
-  return c.text(
-    subsonicOK({
-      scanResult: {
-        _attributes: { scanning: "true", count: 0 },
-        source: jobs.map((j) => ({
-          _attributes: { id: j.source_id, jobId: j.id, status: "running" },
-        })),
-      },
-    }),
-    200,
-    { "Content-Type": "application/xml; charset=UTF-8" }
-  );
+  return c.text(subsonicOK({
+    scanResult: {
+      _attributes: { scanning: "true", count: 0 },
+      source: jobs.map((job) => ({
+        _attributes: { id: job.source_id, jobId: job.id, status: "running" },
+      })),
+    },
+  }), 200, { "Content-Type": "application/xml; charset=UTF-8" });
 };
 
 // Report aggregate scan status across the most recent job per source.
@@ -206,7 +141,9 @@ export const getScanStatusHandler = async (c: import("hono").Context): Promise<R
   const env = c.env as Env;
   const queries = createQueries(env.DB);
   const latest = await queries.getLatestScanJobs();
-  const scanning = latest.some((j) => j.status === "running");
+  const runningJobs = latest.filter((job) => job.status === "running").map((job) => job.id);
+  const ready = new Set(await readyObjectScanJobs(env.DB, runningJobs.length, runningJobs));
+  const scanning = runningJobs.length > 0;
   const count = latest.reduce((acc, j) => acc + (j.scanned_items || 0), 0);
 
   return c.text(
@@ -223,6 +160,7 @@ export const getScanStatusHandler = async (c: import("hono").Context): Promise<R
             startedAt: j.started_at,
             endedAt: j.ended_at ?? undefined,
             error: j.error_message ?? undefined,
+            resumable: ready.has(j.id) ? "true" : undefined,
           },
         })),
       },
@@ -236,6 +174,18 @@ export const getScanStatusHandler = async (c: import("hono").Context): Promise<R
 // /storage/scan/* paths keep working (the web UI uses them).
 scanRoutes.get("/scan/start", permissionMiddleware("manage_sources"), startScanHandler);
 scanRoutes.get("/scan/status", getScanStatusHandler);
+scanRoutes.post("/scan/resume", permissionMiddleware("manage_sources"), async (c) => {
+  const body = await c.req.json<{ jobIds?: unknown }>().catch(() => null);
+  const jobIds = body?.jobIds;
+  if (!Array.isArray(jobIds) || jobIds.length < 1 || jobIds.length > 3
+      || !jobIds.every((id) => typeof id === "string" && /^sj-[a-f0-9]{16}$/.test(id))) {
+    return c.json({ error: "Expected up to three scan job IDs" }, 400);
+  }
+  c.executionCtx.waitUntil(requestObjectScanWork(c.env as Env, jobIds).catch((error) => {
+    console.error("could not resume object scans:", error);
+  }));
+  return c.json({ ok: true }, 202);
+});
 
 // knows how many tag re-reads remain after an incremental scan flips
 // tag_scanned back to 0. JSON response (the whole /storage/* bucket is JSON-
@@ -662,545 +612,28 @@ export async function asyncScanSource(
   }
 }
 
-// instead of WebDAV PROPFIND. S3 objects are always flat (no isDir); we
-// paginate until nextToken is null or MAX_S3_PAGES is reached.
-const MAX_S3_PAGES = 50; // 50 × 1000 = 50k objects max per invocation
-
 export async function asyncScanS3Source(
   env: Env,
   db: D1Database,
-  src: S3ScanSourceRow,
+  src: Omit<S3ScanSource, "type">,
   jobId: string,
-  opts: { etagCheck?: boolean; dispatchToWorkerPool?: boolean } = {},
+  options: ObjectScanOptions = {},
 ): Promise<void> {
-  const queries = createQueries(db);
-  const now = Math.floor(Date.now() / 1000);
-  const etagCheck = opts.etagCheck !== false;
-  const dispatchToWorkerPool = opts.dispatchToWorkerPool === true;
-  const dispatchTargets: Array<{ instanceId: string; uri: string; suffix: string; size: number }> = [];
-
-  try {
-    const { parseS3RootPath, listS3Objects } = await import("../../adapters/s3");
-    const { bucket, prefix } = parseS3RootPath(src.root_path || "");
-    const config = {
-      endpoint: (src.base_url || "").replace(/\/+$/, ""),
-      bucket,
-      prefix,
-      accessKeyId: src.username || "",
-      secretAccessKey: src.password || "",
-      region: src.region || "us-east-1",
-    };
-
-    // Collect playable media objects separately from the audio work queue.
-    const audio: Array<{ key: string; size: number; etag: string | null; lastModified: number | null }> = [];
-    const videos: Array<{ path: string; size: number; etag: string | null; lastModified: number | null }> = [];
-    let listingHadItems = false;
-    let nextToken: string | undefined;
-    let pages = 0;
-    let complete = true;
-
-    do {
-      const result = await listS3Objects(config, nextToken, 1000);
-      listingHadItems ||= result.objects.length > 0;
-      for (const obj of result.objects) {
-        if (AUDIO_EXT.has(extOf(obj.key))) {
-          audio.push(obj);
-        } else if (isVideoSuffix(extOf(obj.key))) {
-          videos.push({ path: obj.key, size: obj.size, etag: obj.etag, lastModified: obj.lastModified });
-        }
-      }
-      nextToken = result.nextToken ?? undefined;
-      pages++;
-      if (pages >= MAX_S3_PAGES && nextToken) { complete = false; break; }
-    } while (nextToken);
-
-    await syncScannedVideos(db, src.id, "s3", videos, complete, listingHadItems, src.mode);
-
-    // Pull prior snapshot (same structure as WebDAV scan)
-    const existingMap = new Map<string, ExistingRow>();
-    {
-      const rows = (await db.prepare(
-        `SELECT id, storage_uri, source_etag, source_last_modified, size, tag_scanned, missing
-         FROM song_instances WHERE source_id = ?`,
-      ).bind(src.id).all<{
-        id: string;
-        storage_uri: string;
-        source_etag: string | null;
-        source_last_modified: number | null;
-        size: number | null;
-        tag_scanned: number | null;
-        missing: number | null;
-      }>()).results;
-      for (const r of rows) {
-        existingMap.set(r.storage_uri, {
-          id: r.id,
-          etag: r.source_etag,
-          lastModified: r.source_last_modified,
-          size: r.size,
-          tagScanned: r.tag_scanned ?? 0,
-          missing: r.missing ?? 0,
-        });
-      }
-    }
-
-    await queries.updateScanJob(jobId, { totalItems: audio.length });
-
-    const stmts: D1PreparedStatement[] = [];
-    const touchedAlbums = new Set<string>();
-    const seenUris = new Set<string>();
-    let scanned = 0;
-    let updated = 0;
-    let skipped = 0;
-
-    const flush = async () => {
-      for (let i = 0; i < stmts.length; i += 80) {
-        await db.batch(stmts.slice(i, i + 80));
-      }
-      stmts.length = 0;
-      await queries.updateScanJob(jobId, { scannedItems: scanned });
-    };
-
-    // Strip configured prefix from key to get the "relative" path for guessFromPath.
-    // S3 ListObjectsV2 with a prefix returns objects whose keys start with that prefix.
-    // e.g. prefix="music/", key="music/Artist/Album/track.mp3" → rel="Artist/Album/track.mp3"
-    const normPrefix = prefix ? prefix.replace(/^\/?/, "").replace(/\/?$/, "/") : "";
-
-    for (const obj of audio) {
-      scanned++;
-      // Storage URI: s3://<sourceId>/<fullObjectKey> (key within bucket, NOT including bucket)
-      const uri = `s3://${src.id}/${obj.key}`;
-      seenUris.add(uri);
-      const prior = existingMap.get(uri);
-
-      // Path 1: unchanged → skip (a previously-missing row always falls
-      // through to path 2 so the UPDATE there clears the flag).
-      if (prior && etagCheck && prior.missing === 0) {
-        const etagSame = obj.etag !== null && prior.etag !== null && obj.etag === prior.etag;
-        const lmSame = obj.lastModified !== null && prior.lastModified !== null && obj.lastModified === prior.lastModified;
-        const sizeSame = prior.size === obj.size;
-        if (etagSame && lmSame && sizeSame) {
-          skipped++;
-          if (dispatchToWorkerPool && prior.tagScanned === 0) {
-            dispatchTargets.push({ instanceId: prior.id, uri, suffix: extOf(obj.key), size: obj.size });
-          }
-          if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-          continue;
-        }
-      }
-
-      // Path 2: changed → UPDATE
-      if (prior) {
-        stmts.push(
-          db.prepare(
-            `UPDATE song_instances
-             SET source_etag = ?, source_last_modified = ?, size = ?,
-                 suffix = ?, tag_scanned = 0, missing = 0, updated_at = ?
-             WHERE id = ?`,
-          ).bind(obj.etag, obj.lastModified, obj.size, extOf(obj.key), now, prior.id),
-        );
-        updated++;
-        if (dispatchToWorkerPool) {
-          dispatchTargets.push({ instanceId: prior.id, uri, suffix: extOf(obj.key), size: obj.size });
-        }
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-
-      // Path 3: new → INSERT
-      if (src.mode === "sync_only") {
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-
-      // Use the prefix-stripped key for metadata guessing so guessFromPath
-      // sees "Artist/Album/Track.mp3" rather than "music/Artist/Album/Track.mp3".
-      const relKey = normPrefix && obj.key.startsWith(normPrefix)
-        ? obj.key.substring(normPrefix.length)
-        : obj.key;
-
-      const meta = guessFromPath(relKey);
-      const artistId = "ar-" + md5(meta.artist).substring(0, 10);
-      const albumId = "al-" + md5(meta.artist + " " + meta.album).substring(0, 10);
-      const masterId = "sm-" + md5(uri).substring(0, 10);
-      const instanceId = "si-" + md5(uri).substring(0, 10);
-      touchedAlbums.add(albumId);
-
-      stmts.push(
-        db.prepare("INSERT OR IGNORE INTO artists (id, name, sort_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-          .bind(artistId, meta.artist, meta.artist.toLowerCase(), now, now),
-        db.prepare("INSERT OR IGNORE INTO albums (id, name, sort_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-          .bind(albumId, meta.album, meta.album.toLowerCase(), now, now),
-        db.prepare(
-          `INSERT OR IGNORE INTO song_masters (id, album_id, artist_id, title, sort_title, track, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(masterId, albumId, artistId, meta.title, meta.title.toLowerCase(), meta.track, now, now),
-        db.prepare(
-          `INSERT OR IGNORE INTO song_instances
-             (id, master_id, source_id, storage_uri, suffix, size,
-              source_etag, source_last_modified, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(instanceId, masterId, src.id, uri, extOf(obj.key), obj.size, obj.etag, obj.lastModified, now, now),
-      );
-
-      if (dispatchToWorkerPool) {
-        dispatchTargets.push({ instanceId, uri, suffix: extOf(obj.key), size: obj.size });
-      }
-
-      if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-    }
-
-    void updated; void skipped;
-
-    await flush();
-
-    // See asyncScanSource above for the reasoning — renamed/deleted objects
-    // are indistinguishable, and only trustworthy on a complete listing.
-    if (complete && (audio.length > 0 || existingMap.size === 0)) {
-      const goneIds = [...existingMap.entries()]
-        .filter(([uri, row]) => !seenUris.has(uri) && row.missing === 0)
-        .map(([, row]) => row.id);
-      if (goneIds.length > 0) await markMissing(db, goneIds, now);
-    }
-
-    for (const albumId of touchedAlbums) {
-      await db.prepare(
-        `UPDATE albums SET
-           song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = ?),
-           size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
-                   JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = ?),
-           updated_at = ?
-         WHERE id = ?`
-      ).bind(albumId, albumId, now, albumId).run();
-    }
-
-    await db.prepare("UPDATE storage_sources SET last_sync = ? WHERE id = ?")
-      .bind(now, src.id).run();
-
-    if (dispatchToWorkerPool && dispatchTargets.length > 0) {
-      try {
-        await dispatchWorkBatch(db, dispatchTargets.map((t) => ({
-          taskType: "metadata",
-          payload: { instanceId: t.instanceId, sourceUri: t.uri, suffix: t.suffix, size: t.size },
-          requiredCaps: ["music-metadata"],
-          priority: 5,
-          dedupKey: t.instanceId,
-          // See webdav scan path above: force rescan must redispatch
-          // already-completed rows, not INSERT-OR-IGNORE no-op on them.
-          upsert: !etagCheck,
-        })), env);
-      } catch (e) {
-        console.error(`[s3scan ${jobId}] dispatchWorkBatch failed:`, e);
-      }
-    }
-
-    await queries.updateScanJob(jobId, {
-      status: complete ? "completed" : "failed",
-      scannedItems: scanned,
-      totalItems: audio.length,
-      endedAt: Math.floor(Date.now() / 1000),
-      errorMessage: complete ? null : `S3 page budget exhausted after ${MAX_S3_PAGES} pages`,
-    });
-  } catch (e) {
-    await queries.updateScanJob(jobId, {
-      status: "failed",
-      endedAt: Math.floor(Date.now() / 1000),
-      errorMessage: e instanceof Error ? e.message : String(e),
-    });
-  }
+  const active = await enqueueObjectScan(db, { ...src, type: "s3" }, options, jobId);
+  if (active) await runObjectScan(env, db, active);
 }
-
-// R2 is scanned via the native MUSIC_BUCKET binding (no HTTP round-trip,
-// no S3-compatible credentials needed) — env.MUSIC_BUCKET.list() paginates
-// via cursor, same shape Files.vue's /files/list r2 branch already uses for
-// a single directory, just recursed over the whole bucket. Reuses the exact
-// three-path skip/update/insert structure as the WebDAV/S3 scanners so
-// existing r2:// song_instances rows (native uploads AND hotcache-mirrored
-// copies, both source_id='r2-local') are found and deduped correctly rather
-// than re-inserted.
-const MAX_R2_PAGES = 50; // 50 × 1000 = 50k objects max per invocation
 
 export async function asyncScanR2Source(
   env: Env,
   db: D1Database,
-  src: { id: string; mode?: string | null },
+  src: Omit<R2ScanSource, "type">,
   jobId: string,
-  opts: { etagCheck?: boolean; dispatchToWorkerPool?: boolean } = {},
+  options: ObjectScanOptions = {},
 ): Promise<void> {
-  const queries = createQueries(db);
-  const now = Math.floor(Date.now() / 1000);
-  const etagCheck = opts.etagCheck !== false;
-  const dispatchToWorkerPool = opts.dispatchToWorkerPool === true;
-  const dispatchTargets: Array<{ instanceId: string; uri: string; suffix: string; size: number }> = [];
-
-  try {
-    const audio: Array<{ key: string; size: number; etag: string | null; lastModified: number | null }> = [];
-    const videos: Array<{ path: string; size: number; etag: string | null; lastModified: number | null }> = [];
-    let listingHadItems = false;
-    let cursor: string | undefined;
-    let pages = 0;
-    let complete = true;
-    do {
-      const listing = await env.MUSIC_BUCKET.list({ prefix: "objects/", cursor, limit: 1000 });
-      listingHadItems ||= listing.objects.length > 0;
-      for (const o of listing.objects) {
-        if (AUDIO_EXT.has(extOf(o.key))) {
-          audio.push({
-            key: o.key,
-            size: o.size,
-            etag: o.etag || null,
-            lastModified: o.uploaded ? Math.floor(o.uploaded.getTime() / 1000) : null,
-          });
-        } else if (isVideoSuffix(extOf(o.key))) {
-          videos.push({
-            path: o.key,
-            size: o.size,
-            etag: o.etag || null,
-            lastModified: o.uploaded ? Math.floor(o.uploaded.getTime() / 1000) : null,
-          });
-        }
-      }
-      cursor = listing.truncated ? listing.cursor : undefined;
-      pages++;
-      if (pages >= MAX_R2_PAGES && cursor) { complete = false; break; }
-    } while (cursor);
-
-    await syncScannedVideos(db, src.id, "r2", videos, complete, listingHadItems, src.mode);
-
-    // Pull prior snapshot (same structure as WebDAV/S3 scan).
-    const existingMap = new Map<string, ExistingRow>();
-    {
-      const rows = (await db.prepare(
-        `SELECT id, storage_uri, source_etag, source_last_modified, size, tag_scanned, missing
-         FROM song_instances WHERE source_id = ? AND storage_uri LIKE 'r2://objects/%'`,
-      ).bind(src.id).all<{
-        id: string;
-        storage_uri: string;
-        source_etag: string | null;
-        source_last_modified: number | null;
-        size: number | null;
-        tag_scanned: number | null;
-        missing: number | null;
-      }>()).results;
-      for (const r of rows) {
-        existingMap.set(r.storage_uri, {
-          id: r.id,
-          etag: r.source_etag,
-          lastModified: r.source_last_modified,
-          size: r.size,
-          tagScanned: r.tag_scanned ?? 0,
-          missing: r.missing ?? 0,
-        });
-      }
-    }
-
-    await queries.updateScanJob(jobId, { totalItems: audio.length });
-
-    const stmts: D1PreparedStatement[] = [];
-    const touchedAlbums = new Set<string>();
-    const seenUris = new Set<string>();
-    const newObjectRegistrations: Array<{ objectId: string; key: string; suffix: string; size: number; etag: string | null; lastModified: number | null; instanceId: string; logicalPath: string }> = [];
-    let scanned = 0;
-
-    const flush = async () => {
-      for (let i = 0; i < stmts.length; i += 80) {
-        await db.batch(stmts.slice(i, i + 80));
-      }
-      stmts.length = 0;
-      await queries.updateScanJob(jobId, { scannedItems: scanned });
-    };
-
-    for (const obj of audio) {
-      scanned++;
-      // Bare stable physical key; D1 entry.path is the logical file path.
-      const uri = `r2://${obj.key}`;
-      seenUris.add(uri);
-      const prior = existingMap.get(uri);
-
-      // Path 1: unchanged → skip. A previously-missing row falls through so its flag gets cleared.
-      if (prior && etagCheck && prior.missing === 0) {
-        const etagSame = obj.etag !== null && prior.etag !== null && obj.etag === prior.etag;
-        const lmSame = obj.lastModified !== null && prior.lastModified !== null && obj.lastModified === prior.lastModified;
-        const sizeSame = prior.size === obj.size;
-        if (etagSame && lmSame && sizeSame) {
-          if (dispatchToWorkerPool && prior.tagScanned === 0) {
-            dispatchTargets.push({ instanceId: prior.id, uri, suffix: extOf(obj.key), size: obj.size });
-          }
-          if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-          continue;
-        }
-      }
-
-      // Path 2: changed (or first-ever backfill) → UPDATE
-      if (prior) {
-        const fingerprintBackfillOnly = etagCheck && prior.missing === 0 && prior.etag === null &&
-          prior.lastModified === null && prior.size === obj.size;
-        stmts.push(
-          db.prepare(
-            `UPDATE song_instances
-             SET source_etag = ?, source_last_modified = ?, size = ?,
-                 suffix = ?, tag_scanned = ?, missing = 0, updated_at = ?
-             WHERE id = ?`,
-          ).bind(obj.etag, obj.lastModified, obj.size, extOf(obj.key),
-            fingerprintBackfillOnly ? prior.tagScanned : 0, now, prior.id),
-        );
-        if (dispatchToWorkerPool && (!fingerprintBackfillOnly || prior.tagScanned === 0)) {
-          dispatchTargets.push({ instanceId: prior.id, uri, suffix: extOf(obj.key), size: obj.size });
-        }
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-
-      // Path 3: new → INSERT
-      if (src.mode === "sync_only") {
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-
-      const stable = /^objects\/(obj_[0-9a-f]{16})\.([^./]+)$/i.exec(obj.key);
-      if (!stable) {
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-      const registeredEntry = await db.prepare(
-        "SELECT path FROM storage_entries WHERE source_id = ? AND object_id = ? AND kind = 'file' AND instance_id IS NULL LIMIT 1",
-      ).bind(src.id, stable[1]).first<{ path: string }>();
-      if (!registeredEntry) {
-        if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-        continue;
-      }
-      const suffix = normalizeSuffix(stable[2]);
-      const logicalPath = registeredEntry.path;
-      const meta = guessFromPath(logicalPath);
-      const artistId = "ar-" + md5(meta.artist).substring(0, 10);
-      const albumId = "al-" + md5(meta.artist + " " + meta.album).substring(0, 10);
-      const masterId = "sm-" + md5(uri).substring(0, 10);
-      const instanceId = "si-" + md5(uri).substring(0, 10);
-      touchedAlbums.add(albumId);
-
-      stmts.push(
-        db.prepare("INSERT OR IGNORE INTO artists (id, name, sort_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-          .bind(artistId, meta.artist, meta.artist.toLowerCase(), now, now),
-        db.prepare("INSERT OR IGNORE INTO albums (id, name, sort_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
-          .bind(albumId, meta.album, meta.album.toLowerCase(), now, now),
-        db.prepare(
-          `INSERT OR IGNORE INTO song_masters (id, album_id, artist_id, title, sort_title, track, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(masterId, albumId, artistId, meta.title, meta.title.toLowerCase(), meta.track, now, now),
-        db.prepare(
-          `INSERT OR IGNORE INTO song_instances
-             (id, master_id, source_id, storage_uri, suffix, size,
-              source_etag, source_last_modified, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(instanceId, masterId, src.id, uri, suffix, obj.size, obj.etag, obj.lastModified, now, now),
-      );
-      newObjectRegistrations.push({ objectId: stable[1], key: obj.key, suffix, size: obj.size, etag: obj.etag, lastModified: obj.lastModified, instanceId, logicalPath });
-
-      if (dispatchToWorkerPool) {
-        dispatchTargets.push({ instanceId, uri, suffix: extOf(obj.key), size: obj.size });
-      }
-      if (scanned % SCAN_PROGRESS_CHUNK === 0) await flush();
-    }
-
-    await flush();
-    for (const registration of newObjectRegistrations) {
-      await registerR2Object(db, {
-        objectId: registration.objectId,
-        physicalKey: registration.key,
-        logicalPath: registration.logicalPath,
-        suffix: registration.suffix,
-        size: registration.size,
-        etag: registration.etag,
-        lastModified: registration.lastModified,
-        instanceId: registration.instanceId,
-      });
-      await db.prepare("UPDATE song_instances SET storage_object_id = ? WHERE id = ?")
-        .bind(registration.objectId, registration.instanceId).run();
-    }
-
-    // See asyncScanSource above for the reasoning — deleted R2 objects are
-    // indistinguishable from renames, and only trustworthy on a complete
-    // (non-page-budget-exhausted) listing.
-    if (complete && (audio.length > 0 || existingMap.size === 0)) {
-      const goneIds = [...existingMap.entries()]
-        .filter(([uri, row]) => !seenUris.has(uri) && row.missing === 0)
-        .map(([, row]) => row.id);
-      if (goneIds.length > 0) await markMissing(db, goneIds, now);
-    }
-
-    for (const albumId of touchedAlbums) {
-      await db.prepare(
-        `UPDATE albums SET
-           song_count = (SELECT COUNT(*) FROM song_masters WHERE album_id = ?),
-           size = (SELECT COALESCE(SUM(si.size), 0) FROM song_instances si
-                   JOIN song_masters sm ON sm.id = si.master_id WHERE sm.album_id = ?),
-           updated_at = ?
-         WHERE id = ?`
-      ).bind(albumId, albumId, now, albumId).run();
-    }
-
-    // Unlike webdav/s3 (whose storage_sources row always exists), R2's row
-    // may still be the /sources/list-time synthetic default — a plain
-    // UPDATE would silently no-op and the completed scan's timestamp would
-    // vanish on next page load. Upsert instead: first scan creates the row
-    // (mirrors sources.ts's synthesizeR2Row defaults), later scans only
-    // touch last_sync/updated_at so a saved name/mode edit isn't clobbered.
-    await db.prepare(
-      `INSERT INTO storage_sources (id, type, name, base_url, root_path, mode, enabled, created_at, updated_at, last_sync)
-       VALUES (?, 'r2', 'R2', '', '', ?, 1, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET last_sync = excluded.last_sync, updated_at = excluded.updated_at`
-    ).bind(src.id, src.mode ?? "library", now, now, now).run();
-
-    if (dispatchToWorkerPool && dispatchTargets.length > 0) {
-      try {
-        await dispatchWorkBatch(db, dispatchTargets.map((t) => ({
-          taskType: "metadata",
-          payload: { instanceId: t.instanceId, sourceUri: t.uri, suffix: t.suffix, size: t.size },
-          requiredCaps: ["music-metadata"],
-          priority: 5,
-          dedupKey: t.instanceId,
-          // Force re-parse must actually redispatch instances whose
-          // work_queue row already finished, not silently no-op on the
-          // dedupKey collision (plain INSERT OR IGNORE would) — same fix
-          // as the WebDAV/S3 scan paths above.
-          upsert: !etagCheck,
-        })), env);
-      } catch (e) {
-        console.error(`[r2scan ${jobId}] dispatchWorkBatch failed:`, e);
-      }
-    }
-
-    await queries.updateScanJob(jobId, {
-      status: complete ? "completed" : "failed",
-      scannedItems: scanned,
-      totalItems: audio.length,
-      endedAt: Math.floor(Date.now() / 1000),
-      errorMessage: complete ? null : `R2 page budget exhausted after ${MAX_R2_PAGES} pages`,
-    });
-  } catch (e) {
-    await queries.updateScanJob(jobId, {
-      status: "failed",
-      endedAt: Math.floor(Date.now() / 1000),
-      errorMessage: e instanceof Error ? e.message : String(e),
-    });
-  }
-}
-
-function extOf(path: string): string {
-  const i = path.lastIndexOf(".");
-  return i >= 0 ? path.substring(i + 1).toLowerCase() : "";
-}
-
-// Heuristic: .../Artist/Album/NN Title.ext; fall back gracefully for flat layouts.
-function guessFromPath(relPath: string): { artist: string; album: string; title: string; track: number | null } {
-  const segs = relPath.split("/").filter(Boolean);
-  const file = segs.pop() || relPath;
-  const stem = file.replace(/\.[^.]+$/, "");
-  const m = /^(\d{1,3})[\s._-]+(.+)$/.exec(stem);
-  const track = m ? parseInt(m[1], 10) : null;
-  const title = (m ? m[2] : stem).trim() || stem;
-  const album = segs.length >= 1 ? segs[segs.length - 1] : "Unknown Album";
-  const artist = segs.length >= 2 ? segs[segs.length - 2] : "Unknown Artist";
-  return { artist, album, title, track };
+  const source: R2ScanSource = { ...src, type: "r2" };
+  await materializeR2ScanSource(db, source);
+  const active = await enqueueObjectScan(db, source, options, jobId);
+  if (active) await runObjectScan(env, db, active);
 }
 
 async function listWebdav(

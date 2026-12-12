@@ -115,11 +115,11 @@ function buildDb(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, year INTEGER, genre TEXT, song_count INTEGER DEFAULT 0, size INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
+    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, year INTEGER, genre TEXT, song_count INTEGER DEFAULT 0, duration INTEGER DEFAULT 0, size INTEGER DEFAULT 0, compilation INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY, album_id TEXT, artist_id TEXT, album_artist_id TEXT,
       title TEXT, sort_title TEXT, track INTEGER, disc INTEGER, duration INTEGER,
-      genre TEXT, lyrics TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
+      genre TEXT, lyrics TEXT, lyrics_rich TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
     );
     -- Relinking a song rewrites its display artists through this join table.
     CREATE TABLE song_artists (
@@ -128,11 +128,12 @@ function buildDb(): DatabaseSync {
       PRIMARY KEY (song_id, artist_id)
     );
     CREATE TABLE song_instances (
-      id TEXT PRIMARY KEY, master_id TEXT NOT NULL, storage_uri TEXT NOT NULL DEFAULT '',
+      id TEXT PRIMARY KEY, master_id TEXT NOT NULL, storage_uri TEXT NOT NULL DEFAULT '', suffix TEXT NOT NULL DEFAULT 'mp3',
       bit_rate INTEGER, sample_rate INTEGER, channels INTEGER, duration INTEGER,
       size INTEGER, missing INTEGER DEFAULT 0, tag_scanned INTEGER DEFAULT 0,
       updated_at INTEGER DEFAULT 0
     );
+    CREATE TABLE storage_entries (id TEXT PRIMARY KEY, source_id TEXT, parent_id TEXT, path TEXT, kind TEXT, instance_id TEXT);
     INSERT INTO artists (id, name) VALUES ('ar-1', 'Artist X');
     INSERT INTO albums (id, name) VALUES ('al-1', 'Album X');
     INSERT INTO song_masters (id, album_id, artist_id, title, lyrics) VALUES ('sm-1', 'al-1', 'ar-1', 'Song X', '');

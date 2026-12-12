@@ -1,6 +1,7 @@
 
 <script setup lang="ts">
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { isSmartPlaylistId } from "../../../shared/smartPlaylists";
 import { ref, computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAuth } from "../api";
@@ -10,7 +11,7 @@ import Icon from "../components/Icon.vue";
 import { normalizeForMatch } from "../lib/trackMatch";
 import { FluentSwitch } from "@platform-kit/fluent/vue";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { isSuperAdmin, isAdmin, isUser, isGuest, hasPerm, username: currentUsername, edgesonicPost, edgesonicFetch, rescanSongs, md5, signedParams, restUrl } = useAuth();
 const canRepairLibraryStats = computed(() => canRebuildLibraryStats(isAdmin.value, hasPerm("maintenance_reclaim")));
 const libraryStats = ref<LibraryStatsResponse | null>(null);
@@ -1037,6 +1038,7 @@ async function clonePlaylistsStage(targetUser: string) {
     const raw = resp?.playlists?.playlist || [];
     playlists = Array.isArray(raw) ? raw : (raw ? [raw] : []);
   }
+  playlists = playlists.filter((p) => !isSmartPlaylistId(jget(p, "id") || ""));
   stage.total = playlists.length;
   cloneLogPush(`playlists: ${playlists.length} playlist(s) → ${targetUser}`);
 
@@ -1165,6 +1167,7 @@ async function cloneUserStarredAndPlaylists(username: string, password: string):
       const owner = jget(p, "owner") || username;
       if (owner !== username) continue;
       const id = jget(p, "id") || "";
+      if (isSmartPlaylistId(id)) continue;
       const name = jget(p, "name") || "Untitled";
       const isPublic = jget(p, "public") === "true";
       const comment = jget(p, "comment") || null;
@@ -1478,7 +1481,7 @@ async function pushPlaylistsStage() {
   const existing = new Set(upNames.map((n) => n.toLowerCase()).filter(Boolean));
 
   const xml = await localFetchXml("getPlaylists");
-  const playlists = parseXmlChildren(xml, "playlist");
+  const playlists = parseXmlChildren(xml, "playlist").filter((p) => !isSmartPlaylistId(p.id || ""));
   stage.total = playlists.length;
   cloneLogPush(`push playlists: ${playlists.length} local playlist(s)`);
 
@@ -1582,6 +1585,10 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
           </span>
           <span aria-hidden="true">→</span>
         </RouterLink>
+      </section>
+
+      <section v-if="hasPerm('dispatch_work') || hasPerm('manage_sources')" class="settings-section card tool-mode-entry">
+        <RouterLink to="/tools/jobs" class="tool-mode-entry-link"><span><span class="section-title">{{ locale === 'zh-CN' ? '后台任务' : 'Background jobs' }}</span><span class="tool-mode-entry-desc">{{ locale === 'zh-CN' ? '查看工作队列、扫描和转码状态' : 'Review work queue, scans and transcodes' }}</span></span><span aria-hidden="true">→</span></RouterLink>
       </section>
 
       <section v-if="hasPerm('maintenance_cleanup')" class="settings-section card tool-mode-entry">

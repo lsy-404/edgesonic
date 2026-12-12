@@ -21,6 +21,7 @@ import { permissionMiddleware, subsonicError, hashWebPassword, verifyWebPassword
 import { subsonicOK } from "../../utils/xml";
 import { recoverCronIfStale } from "../../utils/cronRecovery";
 import { getEffectivePermissions, hasPermission } from "../../utils/permissions";
+import { offlineOwnerId } from "../../utils/offlineOwner";
 import { ensureNicknameColumn, ensureEmailColumns, ensureActivationSchema, ensureSsoSchema, ensureSubsonicMasterPasswordNoticeColumn } from "../../utils/schema_patch";
 import { getFeature, getFeatureString } from "../../utils/features";
 import {
@@ -687,7 +688,7 @@ function parseSessionCookie(cookieHeader: string): string | null {
 
 export const edgesonicAuthRoutes = new Hono<{
   Bindings: Env;
-  Variables: { user: User; sessionAuthSource?: "local" | "sso" };
+  Variables: { user: User; sessionAuthSource?: "local" | "sso"; sessionId?: string };
 }>();
 
 const XML = { "Content-Type": "application/xml; charset=UTF-8" } as const;
@@ -740,6 +741,16 @@ edgesonicAuthRoutes.get("/auth/me", async (c) => {
   const activation = user.accessGranted
     ? { enabled: false, status: "permanent", until: null, active: true }
     : await resolveActivation(c.env, user);
+  const sessionId = c.get("sessionId");
+  let offlineOwner: string | null = null;
+  if (sessionId && user.level > 0 && permissions.download && permissions.stream && activation.active) {
+    try {
+      offlineOwner = await offlineOwnerId(c.env.DB, user.username, sessionId, true);
+    } catch (error) {
+      console.error("Offline owner lookup failed", error);
+    }
+  }
+  c.header("Cache-Control", "no-store");
   return c.json({
     ok: true,
     username: user.username,
@@ -750,6 +761,7 @@ edgesonicAuthRoutes.get("/auth/me", async (c) => {
     email,
     emailVerified,
     permissions,
+    offlineOwnerId: offlineOwner,
     subsonicMasterPasswordNotice: subsonicMasterPasswordNotice
       ? (permissions.manage_credentials ? "create_client_password" : "clients_not_enabled")
       : null,

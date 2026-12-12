@@ -14,13 +14,15 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import { Hono } from "hono";
+import { isSmartPlaylistId } from "../../../../shared/smartPlaylists";
 import { createQueries } from "../../db/queries";
 import { subsonicOK } from "../../utils/xml";
-import { mapPlaylist, mapPlaylistDetail } from "../../types/subsonic";
+import { mapPlaylist, mapPlaylistDetail, mapSong } from "../../types/subsonic";
 import { permissionMiddleware, subsonicError } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { pushPlaylistUpsert, pushPlaylistDeleted } from "../../utils/peerSync";
 import type { User } from "../../types/entities";
+import { ensureSmartPlaylists, getSmartPlaylist, prepareSmartPlaylistQuery, querySmartPlaylist, smartPlaylistAsPlaylist, validateSmartPlaylistRules, type SmartPlaylistRow } from "../../utils/smartPlaylists";
 
 export const playlistsRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
@@ -89,10 +91,18 @@ const getPlaylistsHandler = async (c: import("hono").Context<{ Bindings: Env; Va
   }
 
   const rows = await queries.getPlaylistsForUser(target);
+  await ensureSmartPlaylists(c.env.DB);
+  const smart = await c.env.DB.prepare("SELECT * FROM smart_playlists WHERE owner = ? ORDER BY updated_at DESC, id").bind(user.username).all<SmartPlaylistRow>();
+  const validSmart = target === user.username ? smart.results.flatMap((row) => {
+    const rules = validateSmartPlaylistRules(JSON.parse(row.rules));
+    return rules ? [{ row, rules }] : [];
+  }) : [];
+  const results = validSmart.length ? await c.env.DB.batch<{ song_count: number; duration: number }>(validSmart.map(({ rules }) => prepareSmartPlaylistQuery(c.env.DB, user.username, rules, true))) : [];
+  const smartRows = validSmart.map(({ row }, index) => ({ ...smartPlaylistAsPlaylist(row, []), song_count: results[index].results[0].song_count, duration: results[index].results[0].duration }));
   return c.text(
     subsonicOK({
       playlists: {
-        playlist: rows.map((r) => attrs(mapPlaylist(r))),
+        playlist: [...rows, ...smartRows].map((r) => attrs(mapPlaylist(r))),
       },
     }),
     200, XML
@@ -108,6 +118,18 @@ const getPlaylistHandler = async (c: import("hono").Context<{ Bindings: Env; Var
   if (!id) return c.text(subsonicError(10, "Required parameter 'id' missing"), 400, XML);
 
   const queries = createQueries(c.env.DB);
+  if (isSmartPlaylistId(id)) {
+    await ensureSmartPlaylists(c.env.DB);
+    const row = await getSmartPlaylist(c.env.DB, user.username, id);
+    if (!row) return c.text(subsonicError(70, "Playlist not found"), 404, XML);
+    const rules = validateSmartPlaylistRules(JSON.parse(row.rules));
+    if (!rules) return c.text(subsonicError(0, "Invalid playlist rules"), 500, XML);
+    const songs = await querySmartPlaylist(c.env.DB, user.username, rules);
+    const annotations = await queries.getAnnotationsMap(user.username, "song", songs.map((song) => song.id));
+    const playlist = smartPlaylistAsPlaylist(row, songs);
+    const entries = songs.map((song) => mapSong(song, song.album_id, annotations.get(`song:${song.id}`)));
+    return c.text(subsonicOK({ playlist: { _attributes: mapPlaylist(playlist) as unknown as Record<string, string | number | boolean | undefined>, entry: entries.map((entry) => attrs(entry)) } }), 200, XML);
+  }
   const playlist = await queries.getPlaylistById(id);
   if (!playlist) return c.text(subsonicError(70, "Playlist not found"), 404, XML);
 
@@ -147,6 +169,7 @@ const createPlaylistHandler = async (c: import("hono").Context<{ Bindings: Env; 
   const queries = createQueries(c.env.DB);
 
   if (playlistId) {
+    if (isSmartPlaylistId(playlistId)) return c.text(subsonicError(50, "Smart playlists are read-only"), 403, XML);
     const existing = await queries.getPlaylistById(playlistId);
     if (!existing) return c.text(subsonicError(70, "Playlist not found"), 404, XML);
     if (existing.owner !== user.username) {
@@ -208,6 +231,7 @@ const updatePlaylistHandler = async (c: import("hono").Context<{ Bindings: Env; 
   const user = c.get("user");
   const playlistId = await readField(c, "playlistId");
   if (!playlistId) return c.text(subsonicError(10, "Required parameter 'playlistId' missing"), 400, XML);
+  if (isSmartPlaylistId(playlistId)) return c.text(subsonicError(50, "Smart playlists are read-only"), 403, XML);
 
   const queries = createQueries(c.env.DB);
   const existing = await queries.getPlaylistById(playlistId);
@@ -254,6 +278,7 @@ const deletePlaylistHandler = async (c: import("hono").Context<{ Bindings: Env; 
   const user = c.get("user");
   const id = await readField(c, "id");
   if (!id) return c.text(subsonicError(10, "Required parameter 'id' missing"), 400, XML);
+  if (isSmartPlaylistId(id)) return c.text(subsonicError(50, "Smart playlists are read-only"), 403, XML);
 
   const queries = createQueries(c.env.DB);
   const existing = await queries.getPlaylistById(id);
@@ -279,6 +304,38 @@ const deletePlaylistHandler = async (c: import("hono").Context<{ Bindings: Env; 
   }
   return c.text(subsonicOK({}), 200, XML);
 };
+
+const movePlaylistSongHandler = async (c: import("hono").Context<{ Bindings: Env; Variables: { user: User; authMethod: string; authSource?: string } }>) => {
+  if (c.get("authMethod") !== "session" || c.get("authSource") !== "cookie") return c.text(subsonicError(50, "Browser session required"), 403, XML);
+  const body = await c.req.json().catch(() => null) as { id?: unknown; from?: unknown; to?: unknown; expectedIds?: unknown } | null;
+  if (typeof body?.id !== "string" || isSmartPlaylistId(body.id) || !Number.isSafeInteger(body.from) || !Number.isSafeInteger(body.to) || (body.from as number) < 0 || (body.to as number) < 0 || Math.abs((body.from as number) - (body.to as number)) !== 1 || !Array.isArray(body.expectedIds) || body.expectedIds.length > 100000 || body.expectedIds.some((id: unknown) => typeof id !== "string" || id.length > 200)) return c.text(subsonicError(10, "Invalid playlist move"), 400, XML);
+  const user = c.get("user");
+  const queries = createQueries(c.env.DB);
+  const playlist = await queries.getPlaylistById(body.id);
+  if (!playlist || playlist.owner !== user.username) return c.text(subsonicError(70, "Playlist not found"), 404, XML);
+  const moved = await queries.swapVisiblePlaylistSongs(body.id, user.username, body.from as number, body.to as number, body.expectedIds as string[]);
+  if (!moved) return c.text(subsonicError(0, "Playlist changed; reload and try again"), 409, XML);
+  c.executionCtx.waitUntil(pushPlaylistUpsert(c.env.DB, user.username, body.id).catch(() => {}));
+  return c.text(subsonicOK({}), 200, XML);
+};
+
+playlistsRoutes.post("/movePlaylistSong", permissionMiddleware("manage_playlists"), movePlaylistSongHandler);
+const removePlaylistSongHandler = async (c: import("hono").Context<{ Bindings: Env; Variables: { user: User; authMethod: string; authSource?: string } }>) => {
+  if (c.get("authMethod") !== "session" || c.get("authSource") !== "cookie") return c.text(subsonicError(50, "Browser session required"), 403, XML);
+  const body = await c.req.json().catch(() => null) as { id?: unknown; index?: unknown; expectedIds?: unknown } | null;
+  if (typeof body?.id !== "string" || isSmartPlaylistId(body.id) || !Number.isSafeInteger(body.index) || (body.index as number) < 0 || !Array.isArray(body.expectedIds) || body.expectedIds.length > 100000 || body.expectedIds.some((id: unknown) => typeof id !== "string" || id.length > 200)) return c.text(subsonicError(10, "Invalid playlist removal"), 400, XML);
+  const user = c.get("user");
+  const queries = createQueries(c.env.DB);
+  const playlist = await queries.getPlaylistById(body.id);
+  if (!playlist || playlist.owner !== user.username) return c.text(subsonicError(70, "Playlist not found"), 404, XML);
+  const removed = await queries.removeVisiblePlaylistSong(body.id, user.username, body.index as number, body.expectedIds as string[]);
+  if (!removed) return c.text(subsonicError(0, "Playlist changed; reload and try again"), 409, XML);
+  c.executionCtx.waitUntil(pushPlaylistUpsert(c.env.DB, user.username, body.id).catch(() => {}));
+  return c.text(subsonicOK({}), 200, XML);
+};
+
+playlistsRoutes.post("/removePlaylistSong", permissionMiddleware("manage_playlists"), removePlaylistSongHandler);
+
 
 // ============================================================================
 // Route registration — Subsonic clients hit both `/rest/<name>` and the

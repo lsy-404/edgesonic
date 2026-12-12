@@ -37,6 +37,7 @@ import { createQueries } from "../../db/queries";
 import { permissionMiddleware, subsonicError } from "../../auth";
 import { subsonicOK } from "../../utils/xml";
 import { pushStars } from "../../utils/peerSync";
+import { getListeningHistoryRevision, recordListeningEvents } from "../../utils/listeningHistory";
 import { mapArtist, mapAlbum, mapSong, type AnnotationLite } from "../../types/subsonic";
 import type { User, Annotation } from "../../types/entities";
 
@@ -219,10 +220,15 @@ const scrobbleHandler = async (c: import("hono").Context) => {
   }
 
   if (submission) {
-    for (let i = 0; i < ids.length; i++) {
-      const ms = times[i] ? parseInt(times[i], 10) : NaN;
-      const playDateSec = Number.isFinite(ms) ? Math.floor(ms / 1000) : nowSec;
-      await queries.scrobbleSong(user.username, ids[i], playDateSec);
+    const submissions = ids.map((id, index) => {
+      const ms = times[index] ? parseInt(times[index], 10) : NaN;
+      return { id, time: Number.isFinite(ms) ? Math.floor(ms / 1000) : nowSec };
+    });
+    let revision: number | null = null;
+    try { revision = await getListeningHistoryRevision(env.DB, user.username); } catch { /* history must not block scrobbling */ }
+    await queries.scrobbleSong(user.username, submissions);
+    if (revision !== null) {
+      try { await recordListeningEvents(env.DB, user.username, submissions, revision); } catch { /* history must not block scrobbling */ }
     }
   }
   return c.text(subsonicOK({}), 200, XML);

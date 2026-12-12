@@ -25,6 +25,8 @@ routes = [
 
 # Instance identity (anti-loop chain marker)
 [vars]
+# Keep this equal to the script name above.
+WORKER_NAME = "edgesonic"
 # 每个实例应唯一，可用 `uuidgen` 生成
 INSTANCE_ID = "<GENERATE_A_UUID>"
 MAX_PROXY_DEPTH = "3"
@@ -145,19 +147,27 @@ max_instances = 3
 class_name = "Sandbox"
 name = "Sandbox"
 
-[[migrations]]
-tag = "v1-sandbox"
-new_sqlite_classes = ["Sandbox"]
+[exports.Sandbox]
+type = "durable-object"
+storage = "sqlite"
+
+[[durable_objects.bindings]]
+class_name = "WorkCoordinator"
+name = "WORK_COORDINATOR"
+
+[exports.WorkCoordinator]
+type = "durable-object"
+storage = "sqlite"
 
 [[durable_objects.bindings]]
 class_name = "KtvRoom"
 name = "KTV_ROOMS"
 
-[[migrations]]
-tag = "v2-ktv"
-new_sqlite_classes = ["KtvRoom"]
+[exports.KtvRoom]
+type = "durable-object"
+storage = "sqlite"
 
-# Optional full video playback; omit this container/binding/migration for compatibility mode.
+# Optional full video playback uses the MediaContainer binding.
 # Bilibili rejects Cloudflare egress; set the MEDIA_PROXY_SUBSCRIPTION secret to a VLESS
 # subscription URL to route Bilibili requests through those exits.
 [[containers]]
@@ -170,9 +180,9 @@ max_instances = 1
 class_name = "MediaContainer"
 name = "MediaContainer"
 
-[[migrations]]
-tag = "v3-media"
-new_sqlite_classes = ["MediaContainer"]
+[exports.MediaContainer]
+type = "durable-object"
+storage = "sqlite"
 
 # ---------------------------------------------------------------------------
 # Cron 触发器由 Cloudflare API 动态管理，此处不声明静态 [triggers]，

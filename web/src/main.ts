@@ -23,6 +23,7 @@ import App from "./App.vue";
 import Login from "./views/Login.vue";
 import Home from "./views/Home.vue";
 import Library from "./views/Library.vue";
+import OfflineLibrary from "./views/OfflineLibrary.vue";
 import Sources from "./views/Sources.vue";
 import Files from "./views/Files.vue";
 import Users from "./views/Users.vue";
@@ -47,6 +48,7 @@ const routes = [
   { path: "/", component: Home, meta: { title: "Home" } },
   { path: "/dashboard", component: () => import("./views/Dashboard.vue"), meta: { title: "Dashboard" } },
   { path: "/library", component: Library, meta: { title: "Library", keepAlive: true } },
+  { path: "/offline", component: OfflineLibrary, meta: { title: "Offline" } },
   { path: "/starred", component: Library, props: { starredOnly: true }, meta: { title: "Liked", keepAlive: true } },
   { path: "/videos", component: () => import("./views/Videos.vue"), meta: { title: "Videos", media: true } },
   { path: "/ktv", component: () => import("./views/KtvHost.vue"), meta: { title: "Karaoke mode", ktv: true } },
@@ -59,11 +61,13 @@ const routes = [
   // admin-only tools inside gate themselves. Lazy-loaded, rarely visited.
   { path: "/tools", component: () => import("./views/Tools.vue"), meta: { title: "Tools" } },
   { path: "/tools/diagnostics", component: () => import("./views/Diagnostics.vue"), meta: { title: "Diagnostics", perm: "maintenance_cleanup" } },
+  { path: "/tools/jobs", component: () => import("./views/Jobs.vue"), meta: { title: "Jobs", perm: ["dispatch_work", "manage_sources"] } },
   // non-admin users so we keep it out of the main chunk.
   { path: "/radio", component: () => import("./views/Radio.vue"), meta: { title: "Radio" } },
   { path: "/podcasts", component: () => import("./views/Podcasts.vue"), meta: { title: "Podcasts" } },
   { path: "/shares", component: () => import("./views/Shares.vue"), meta: { title: "Shares" } },
   // owns its detail state inline so back-nav doesn't re-pick a playlist.
+  { path: "/listening-history", component: () => import("./views/ListeningHistory.vue"), meta: { title: "Listening history", perm: "browse" } },
   { path: "/playlists", component: () => import("./views/Playlists.vue"), meta: { title: "Playlists" } },
   { path: "/about", component: () => import("./views/About.vue"), meta: { title: "About", minLevel: 0 } },
   // `bare` drops the whole app shell (sidebar, player bar, theme background):

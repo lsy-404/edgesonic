@@ -61,6 +61,15 @@ EdgeSonic serves two roles simultaneously:
 - **SPA version detection** — long-lived tabs are prompted to refresh after a Worker deploy
 - **Persistent audio cache** — completed tracks are cached in IndexedDB for offline-friendly replay; capacity and eviction are configurable in Settings
 
+### Using the library
+
+- **Home** offers Never played, Forgotten favorites and Recently added. Play a mix or edit its rules. In **Playlists → New smart playlist**, filter by genre, rating, favorites, play count and dates. Smart playlists are private, refresh when opened and appear as read-only playlists in Subsonic clients.
+- **Home → Listening history** is off by default. Enable it to record submitted plays and see 7-day and 30-day summaries. Clearing history preserves favorites and cumulative play counts.
+- **Save to this device** on an album or playlist requires streaming and download permissions. Open the app online and wait for the download to finish before disconnecting. Use **Offline library** to play, resume, update or remove local copies. Originals must be playable in this browser. Limits are 1 GiB per site in this browser, 256 MiB per track and 2,000 tracks per collection. Signing out keeps the copies on this device. Sign back in with the same account to access them.
+- **Files → Trash** restores local R2 files and folders. Web and MCP deletes preserve playlist positions and continue to use storage. A conflicting path blocks restoration. Whole-playlist pushes to upstream peers pause while entries are hidden. Confirming permanent deletion frees objects that have no remaining references.
+- **Tools → Background jobs** shows scans, work queues, transcoding and connected devices. Cancel pending metadata jobs or retry failed work. R2 and S3 scans save a cursor per page and mark missing files only after a complete listing. Bind `WORK_COORDINATOR` to keep scans running after closing the browser. **Tools → Diagnostics** checks duplicates and missing metadata in batches and requests a restart if the library changes.
+- **Settings → Cloudflare → Database backup and recovery** lets superadmins export D1 SQL or preview a restore point before restoring the entire database. Pause writes and export a backup first. Save the undo bookmark and review accounts, sessions and permissions after a restore. Back up R2 files and Worker secrets separately.
+
 ## Quick start
 
 ### Karaoke and video requirements

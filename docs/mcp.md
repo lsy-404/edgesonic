@@ -15,7 +15,7 @@ Enable **Settings → System → Feature Flags → MCP server** (`mcp_enabled`).
 | `mcp:read` | 搜索、读取、列出缺失字段和疑似重复、下载。候选查询还需标签编辑权限。 |
 | `mcp:upload` | 上传文件、提交本地解析的标签、请求上传后转码。 |
 | `mcp:write` | 修改标签、移动、复制、整理文件、请求已入库歌曲转码。 |
-| `mcp:delete` | 删除或覆盖 R2 文件。默认不勾选，需要管理员和删除权限。 |
+| `mcp:delete` | 将 R2 文件、文件夹移入回收站或授权上传时覆盖文件。默认不勾选，需要管理员和删除权限。 |
 
 每个工具还受当前账号权限约束。已登录的用户可通过同源会话调用 `GET /edgesonic/mcp/grants` 查看授权，并向 `POST /edgesonic/mcp/grants/revoke` 提交 JSON `{"grantId":"…"}` 撤销指定授权。
 
@@ -27,6 +27,10 @@ Enable **Settings → System → Feature Flags → MCP server** (`mcp_enabled`).
 2. 调用 `list_missing_metadata` 并传入 `{"fields":["lyrics","cover"],"limit":100,"offset":0}`。命中任意所选缺失项即返回。先按 nextOffset 取完所有页，再逐曲修改，避免修改后分页跳项。按入库歌词与曲目或专辑封面判断，未解析的文件不会计入。
 3. 用 `search_metadata_candidates` 和 `resolve_metadata_candidate` 核对版本。只将已确认的缺失字段传给 `update_metadata`。歌词用 tags.lyrics，封面用候选的 coverUrl。只改封面时传空对象 tags。检查 files 中的写回结果，再次查询缺失项。
 4. `list_duplicate_candidates` 分页返回候选组、置信度和音频数据比对结果。逐组核实原版、现场版和伴奏等差异。`organize_files` 默认预览。删除不会随查询或整理自动执行。
+
+首次检查或曲库有变动时，`list_missing_metadata` 和 `list_duplicate_candidates` 会分批构建索引。工具返回 `status: 503` 且 `details.ready: false` 时，重复请求同一页以继续。若比对过程中曲库变更并返回 `409`，从 `offset: 0` 重新收集。取得全部结果再修改曲库。
+
+`delete_file` 和 `delete_folder` 返回回收站记录的 `id`。可在网页的 R2 文件管理中恢复或彻底删除。移入回收站仍占用存储空间。上传时指定 `overwrite` 会覆盖原件，不经过回收站。
 
 ## Local bridge
 
@@ -66,6 +70,10 @@ Run the protocol and permission tests with `pnpm run test:mcp`. The real local W
 Use `download_file` for an original and `transcode_file` for a converted copy. Send the returned method (GET or POST) to downloadUrl with the same bearer token. Transcoding needs a song ID, download and source management permissions, and an enabled engine. A browser pool may return a queued job instead of audio. For uploads, pass optional profiles such as ["mp3-128k"] to create_upload or upload_local_file. The original is preserved. requestedProfiles records requested conversions, not completion.
 
 Use `list_missing_metadata` and `list_duplicate_candidates` with limit and offset. The former accepts fields from title, artist, album, lyrics and cover. A provider coverUrl in update_metadata must be an HTTPS JPEG or PNG from an allowed provider, at most 200,000 bytes. Use coverData and coverMime for inline artwork instead.
+
+The first check and later catalog changes may require several indexing passes. When a tool returns `status: 503` with `details.ready: false`, repeat the same page to continue. On a catalog conflict (`409`), restart at `offset: 0`. Collect all pages before editing.
+
+`delete_file` and `delete_folder` move the item to the R2 trash and return its `id`. Restore or permanently delete it in the web file manager. Trashed files still consume storage. Uploads with the explicit `overwrite` policy bypass the trash.
 
 Other remote tools include `search_library`, `get_metadata`, `get_album`, `list_files`, `get_song_files`, `search_metadata_candidates`, `resolve_metadata_candidate`, `update_metadata`, `batch_update_metadata`, `organize_files`, `create_folder`, `move_file`, `copy_file`, `move_folder`, `create_upload`, `finish_upload`, and `submit_upload_metadata`. They are listed according to both granted scopes and current EdgeSonic permissions. `delete_file` and `delete_folder` additionally require explicitly granted `mcp:delete`, delete permission, and an administrator account. Upload policy `overwrite` also requires deletion access; the default policy is `error`.
 

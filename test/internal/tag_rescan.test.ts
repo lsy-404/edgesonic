@@ -66,7 +66,7 @@ function buildDb(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);
-    CREATE TABLE storage_entries (instance_id TEXT, kind TEXT, path TEXT);
+    CREATE TABLE storage_entries (instance_id TEXT, source_id TEXT NOT NULL, kind TEXT, path TEXT);
     CREATE TABLE users (
       username TEXT PRIMARY KEY, master_password TEXT NOT NULL,
       level INTEGER DEFAULT 1, enabled INTEGER DEFAULT 1,

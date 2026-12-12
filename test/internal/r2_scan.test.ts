@@ -26,7 +26,8 @@
 //
 // Run: pnpm exec tsx test/internal/r2_scan.test.ts
 
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { createDb, makeD1 } from "../helpers/albumListeningDb";
 import { asyncScanR2Source } from "../../worker/src/endpoints/storage/scan";
 
 let failures = 0;
@@ -37,77 +38,8 @@ function assert(cond: unknown, msg: string) {
 
 declare global { type D1Database = unknown; type Env = unknown; }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeD1(sqlite: DatabaseSync): any {
-  function prepare(query: string) {
-    const stmt = sqlite.prepare(query);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let boundArgs: any[] = [];
-    return {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      bind(...args: any[]) { boundArgs = args; return this; },
-      async first<T = unknown>(): Promise<T | null> {
-        return (stmt.get(...boundArgs) ?? null) as T | null;
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      async all<T = unknown>(): Promise<{ results: T[]; success: true; meta: any }> {
-        return { results: stmt.all(...boundArgs) as T[], success: true, meta: {} };
-      },
-      async run(): Promise<{ success: true; meta: { changes: number } }> {
-        const info = stmt.run(...boundArgs);
-        return { success: true, meta: { changes: Number(info.changes ?? 0) } };
-      },
-    };
-  }
-  return {
-    prepare,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async batch(stmts: any[]) {
-      const results = [];
-      for (const s of stmts) results.push(await s.run());
-      return results;
-    },
-  };
-}
-
 function buildDb(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(`
-    CREATE TABLE storage_sources (
-      id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-      base_url TEXT NOT NULL, username TEXT, password TEXT,
-      root_path TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT 'us-east-1',
-      last_sync INTEGER, enabled INTEGER DEFAULT 1, mode TEXT NOT NULL DEFAULT 'library',
-      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT, sort_name TEXT, created_at INTEGER, updated_at INTEGER);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT, sort_name TEXT, song_count INTEGER DEFAULT 0, size INTEGER DEFAULT 0, created_at INTEGER, updated_at INTEGER);
-    CREATE TABLE song_masters (id TEXT PRIMARY KEY, album_id TEXT, artist_id TEXT, title TEXT, sort_title TEXT, track INTEGER, created_at INTEGER, updated_at INTEGER);
-    CREATE TABLE song_instances (
-      id TEXT PRIMARY KEY, master_id TEXT, source_id TEXT NOT NULL, source_type TEXT DEFAULT 'original',
-      storage_uri TEXT NOT NULL, storage_object_id TEXT, suffix TEXT, content_type TEXT, size INTEGER DEFAULT 0,
-      source_etag TEXT, source_last_modified INTEGER, tag_scanned INTEGER DEFAULT 0,
-      missing INTEGER DEFAULT 0, created_at INTEGER, updated_at INTEGER
-    );
-    CREATE TABLE storage_objects (
-      id TEXT PRIMARY KEY, physical_key TEXT NOT NULL UNIQUE, legacy_key TEXT UNIQUE,
-      suffix TEXT NOT NULL, content_type TEXT, size INTEGER NOT NULL DEFAULT 0,
-      etag TEXT, last_modified INTEGER, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE TABLE storage_entries (
-      id TEXT PRIMARY KEY, source_id TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL,
-      display_name TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT, instance_id TEXT,
-      companion_of TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
-    );
-    CREATE UNIQUE INDEX idx_storage_entries_source_path ON storage_entries(source_id, path);
-    CREATE TABLE scan_jobs (
-      id TEXT PRIMARY KEY, source_id TEXT, status TEXT DEFAULT 'running',
-      total_items INTEGER DEFAULT 0, scanned_items INTEGER DEFAULT 0,
-      started_at INTEGER, ended_at INTEGER, error_message TEXT
-    );
-    CREATE TABLE work_queue (id TEXT PRIMARY KEY);
-  `);
-  return sqlite;
+  return createDb({ foreignKeys: false });
 }
 
 interface StubObject { key: string; size: number; etag: string; uploaded: Date }

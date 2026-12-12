@@ -43,22 +43,13 @@ function ssoBindings(input: SsoRuntimeBindings): Binding[] {
   ];
 }
 
-// A brand-new script has no previously-deployed version to inherit bindings
-// from via keep_bindings, so this declares the full set wrangler.toml.example
-// needs at runtime: DB (d1), MUSIC_BUCKET (r2), ASSETS, and the plain_text
-// vars worker/src/types/env.d.ts reads unconditionally. CF_ACCOUNT_ID is
-// intentionally absent — it's pushed as a Workers Secret, not a var. Images
-// is safe to bind for every installation: cover art falls back to original
-// bytes until the selected zone enables Transformations. The Sandbox
-// container/DO remains excluded because a browser cannot build its image.
+// New scripts have no prior bindings to inherit through keep_bindings.
 export function freshBindings(input: FreshBindingsInput): Binding[] {
   return [
     { type: "d1", name: "DB", database_id: input.databaseId },
     { type: "r2_bucket", name: "MUSIC_BUCKET", bucket_name: input.bucketName },
-    // R2Bucket bindings don't expose their own bucket name at runtime — this
-    // mirrors the binding above so media.ts can sign presigned URLs against
-    // whatever bucket name was actually chosen, not just the historical
-    // "edgesonic-music" default.
+    { type: "durable_object_namespace", name: "WORK_COORDINATOR", class_name: "WorkCoordinator" },
+    // The R2 binding does not expose the bucket name needed for signing.
     { type: "plain_text", name: "R2_BUCKET_NAME", text: input.bucketName },
     { type: "plain_text", name: "INSTANCE_ID", text: input.instanceId },
     { type: "plain_text", name: "MAX_PROXY_DEPTH", text: "3" },
@@ -101,18 +92,13 @@ export async function uploadWorkerVersion(input: UploadVersionInput): Promise<st
           { type: "plain_text", name: "WORKER_VERSION", text: input.overwriteVersion?.version },
           { type: "plain_text", name: "EDGESONIC_VERSION", text: input.overwriteVersion?.version },
           { type: "plain_text", name: "EDGESONIC_BUILD_TIME", text: input.overwriteVersion?.buildTime },
-          // Explicitly set (not just carried over via keep_bindings) so a
-          // recovery install self-heals this var even if the instance being
-          // recovered predates it, or was renamed away from the default.
+          { type: "plain_text", name: "WORKER_NAME", text: input.script },
           { type: "plain_text", name: "R2_BUCKET_NAME", text: input.bucketName },
           ...ssoBindings(input.sso),
           { type: "assets", name: "ASSETS" },
         ];
 
-  // config._headers carries the package's _headers file verbatim — Cloudflare
-  // parses it server-side. It sets Content-Type from the request path, which
-  // is the only way to repair assets whose stored type is empty: those are
-  // deduplicated by content hash and never re-uploaded.
+  // Header rules also apply to assets that were deduplicated before upload.
   const assets: Record<string, unknown> = { jwt: input.assetJwt };
   if (input.assetHeaders) assets.config = { _headers: input.assetHeaders };
 
@@ -123,17 +109,18 @@ export async function uploadWorkerVersion(input: UploadVersionInput): Promise<st
     compatibility_flags: input.compatibilityFlags || ["nodejs_compat"],
     assets,
   };
-  if (input.mode === "overwrite") {
-    metadata.keep_bindings = KEEP_BINDING_TYPES;
-  }
-  // Ported from worker/src/utils/autoupdate.ts's executeUpdate: a script that
-  // already has the Sandbox Durable Object registered orphans it (Cloudflare
-  // error 10064) if a new version omits this. Declaring one the script never
-  // had is rejected instead, since the image can only be built by wrangler on
-  // a machine with Docker — hence the caller decides, from what the live
-  // script actually has plus the operator's choice.
   const containers = [...(input.declareContainer ? [{ class_name: "Sandbox" }] : []), ...(input.declareMediaContainer ? [{ class_name: "MediaContainer" }] : [])];
   if (containers.length) metadata.containers = containers;
+  if (input.mode === "overwrite") {
+    metadata.keep_bindings = KEEP_BINDING_TYPES;
+  } else {
+    for (const { class_name } of containers) {
+      bindings.push({ type: "durable_object_namespace", name: class_name, class_name });
+    }
+    metadata.exports = Object.fromEntries(
+      bindings.filter((b) => b.type === "durable_object_namespace").map((b) => [b.class_name, { type: "durable-object", storage: "sqlite" }]),
+    );
+  }
 
   const form = new FormData();
   form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }), "metadata");

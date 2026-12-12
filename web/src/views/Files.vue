@@ -24,17 +24,20 @@ import { extractMetadata } from "../lib/metadata";
 import { isScrollInsideElement, placeFloatingPoint } from "../lib/floatingPlacement";
 import Icon from "../components/Icon.vue";
 import ShareDialog from "../components/ShareDialog.vue";
+import R2TrashDialog from "../components/R2TrashDialog.vue";
+import { fileTrashMessages } from "../lib/fileTrash";
 import { usePlayerStore, type Track } from "../stores/player";
 import { FluentSelect } from "@platform-kit/fluent/vue";
 
 const { t } = useI18n();
+const { t: trashT } = useI18n({ useScope: "local", messages: fileTrashMessages });
 const { authFetch, storageFetch, storagePost, tagFetch, uploadFile, checkUploadConflicts, crossCopy, writeTags, batchWriteTags, tidyFolder, restUrl, hasPerm, coverArtUrl, submitUploadedMetadata, queueUploadedMetadataFallback } = useAuth();
 const player = usePlayerStore();
 const route = useRoute();
 const router = useRouter();
 
 interface StorageSource { id: string; type: string; name: string; baseUrl: string; }
-interface DirEntry { name: string; modifiedAt: number | null; }
+interface DirEntry { name: string; modifiedAt: number | null; entryId?: string; }
 interface FileEntry { name: string; size: number; contentType: string | null; uri: string; modifiedAt: number | null; }
 
 const sources = ref<StorageSource[]>([]);
@@ -124,7 +127,8 @@ const opDestSelected = ref("");
 const treeNewFolderName = ref("");
 const treeNewFolderBusy = ref(false);
 const destLocked = computed(() => opBusy.value || destTreeWorking.value || treeNewFolderBusy.value);
-const deleteConfirmModal = ref<{ files: FileEntry[]; dirs: string[]; base: string } | null>(null);
+const deleteConfirmModal = ref<{ files: FileEntry[]; dirs: DirEntry[]; base: string } | null>(null);
+const showTrash = ref(false);
 
 const newFolderModal = ref(false);
 const newFolderName = ref("");
@@ -1218,11 +1222,11 @@ function openDeleteConfirm(f: FileEntry) {
   deleteConfirmModal.value = { files: [f], dirs: [], base: path.value };
 }
 function openDirDeleteConfirm(d: DirEntry) {
-  deleteConfirmModal.value = { files: [], dirs: [d.name], base: path.value };
+  deleteConfirmModal.value = { files: [], dirs: [d], base: path.value };
 }
 function openBatchDeleteConfirm() {
   const fileTargets = selectedFileEntries.value;
-  const dirTargets = selectedDirEntries.value.map((d) => d.name);
+  const dirTargets = selectedDirEntries.value;
   if (!fileTargets.length && !dirTargets.length) return;
   deleteConfirmModal.value = { files: fileTargets, dirs: dirTargets, base: path.value };
 }
@@ -1234,47 +1238,47 @@ function cancelDeleteConfirm() {
 const deleteConfirmText = computed(() => {
   if (!deleteConfirmModal.value) return "";
   const { files: f, dirs: d } = deleteConfirmModal.value;
-  if (!d.length) {
-    return f.length === 1
-      ? t("files.deleteConfirm", { name: f[0].name })
-      : t("files.deleteConfirmBatch", { n: f.length });
-  }
-  if (!f.length && d.length === 1) return t("files.deleteConfirmFolder", { name: d[0] });
-  return t("files.deleteConfirmMixed", { files: f.length, dirs: d.length });
+  if (f.length === 1 && !d.length) return trashT("fileTrash.moveFile", { name: f[0].name });
+  if (d.length === 1 && !f.length) return trashT("fileTrash.moveFolder", { name: d[0].name });
+  return trashT("fileTrash.moveSelection", { n: f.length + d.length });
 });
 
 async function confirmDelete() {
-  if (!deleteConfirmModal.value) return;
+  if (!deleteConfirmModal.value || opBusy.value) return;
   const { files: fileTargets, dirs: dirTargets, base } = deleteConfirmModal.value;
   deleteConfirmModal.value = null;
   opBusy.value = true;
   const queue = [
-    ...dirTargets.map((name) => ({ kind: "dir" as const, key: joinPath(base, name), error: undefined as string | undefined })),
-    ...fileTargets.map((file) => ({ kind: "file" as const, key: r2Key(file), path: joinPath(base, file.name), error: undefined as string | undefined })),
-  ];
+    ...dirTargets.map(dir => ({ kind: "dir" as const, selection: dir.name, request: { entryId: dir.entryId, path: joinPath(base, dir.name) } })),
+    ...fileTargets.map(file => ({ kind: "file" as const, selection: file.uri, request: { key: r2Key(file), path: joinPath(base, file.name) } })),
+  ].map(item => ({ ...item, error: "" }));
   try {
-    await mapConcurrent(queue, OP_CONCURRENCY, async (item) => {
+    await mapConcurrent(queue, OP_CONCURRENCY, async item => {
       try {
-        // Folder deletes are recursive server-side (files/deleteFolder).
-        const res = item.kind === "dir"
-          ? await storagePost("files/deleteFolder", { path: item.key })
-          : await storagePost("files/delete", { key: item.key, path: item.path });
-        if (!JSON.parse(res).ok) throw new Error();
-      } catch (e) {
-        item.error = e instanceof Error ? e.message : String(e);
+        const result = JSON.parse(await storagePost("files/trash", item.request)) as { ok: boolean; code?: string };
+        if (!result.ok) item.error = trashT(result.code === "trash_target_changed" ? "fileTrash.changed" : "fileTrash.moveError");
+      } catch {
+        item.error = trashT("fileTrash.moveError");
       }
+      if (!item.error) (item.kind === "dir" ? selectedDirs.value : selectedFiles.value).delete(item.selection);
     });
-    const failed = queue.filter((i) => i.error).length;
-    if (failed === 0) {
-      showToast(queue.length > 1 ? t("files.batchOpDone", { n: queue.length, verb: t("files.deleted") }) : t("files.deleted"));
-      clearSelection();
+    const failed = queue.filter(item => item.error);
+    if (!failed.length) {
+      showToast(trashT("fileTrash.moved"));
     } else {
-      showToast(t("files.batchOpPartialFail", { done: queue.length - failed, failed }), "error");
+      showToast(queue.length === 1 ? failed[0].error : t("files.batchOpPartialFail", {
+        done: queue.length - failed.length, failed: failed.length,
+      }), "error");
     }
     loadDir();
   } finally {
     opBusy.value = false;
   }
+}
+
+function onTrashRestore() {
+  void loadDir();
+  void loadPending();
 }
 
 function openNewFolderModal() {
@@ -1883,6 +1887,7 @@ onBeforeUnmount(() => {
           <Icon name="up" /> {{ t("files.share") }}
         </button>
         <button v-if="canScan" class="btn-secondary" :disabled="scanning" @click="runTagScan">{{ t("files.scanTags") }}</button>
+        <button v-if="canDeleteFiles && isR2" class="btn-secondary" @click="showTrash = true">{{ trashT("fileTrash.title") }}</button>
         <button v-if="canTidy" class="btn-secondary" :disabled="scanning || tidyBusy" @click="openTidyFolder">{{ t("files.tidy") }}</button>
         <button v-if="canUpload" class="btn-primary" @click="showUpload = !showUpload">{{ t("files.upload") }}</button>
       </div>
@@ -2032,12 +2037,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Batch action bar for the checkbox selection. Move/Delete stay
-           R2-only (mirrors the existing per-row move/copy/delete buttons,
-           which only ever supported R2); tag-edit and cross-copy work across
-           every source, matching their existing per-row buttons — but grey
-           out while a folder is selected (they have no folder semantic).
-           Move/Delete handle folders recursively via moveFolder/deleteFolder. -->
       <div v-if="(canUpload || canShare || canDeleteFiles) && selectedTotal > 0" class="batch-actions-bar">
         <span class="batch-actions-count">{{ t("files.selectedCount", { n: selectedTotal }) }}</span>
         <button
@@ -2048,7 +2047,7 @@ onBeforeUnmount(() => {
           @click="openBatchTagEditor"
         >{{ t("files.batchEditTags") }}</button>
         <button v-if="canUpload && isR2" class="btn-secondary" @click="openBatchMoveModal">{{ t("files.batchMove") }}</button>
-        <button v-if="canDeleteFiles && isR2" class="btn-danger" @click="openBatchDeleteConfirm">{{ t("files.batchDelete") }}</button>
+        <button v-if="canDeleteFiles && isR2" class="btn-secondary" @click="openBatchDeleteConfirm">{{ t("files.batchDelete") }}</button>
         <button
           v-if="canUpload"
           class="btn-secondary"
@@ -2279,22 +2278,19 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Delete confirm modal (single + batch), replacing window.confirm().
-         Same reasoning as Sources.vue's mirror-copy confirm: a native
-         confirm() can't be styled and blocks the whole page's event loop
-         until a human answers it. -->
     <div v-if="deleteConfirmModal" class="modal-backdrop" @click.self="cancelDeleteConfirm">
       <div class="modal">
-        <div class="modal-title">{{ t("files.deleteConfirmTitle") }}</div>
+        <div class="modal-title">{{ trashT("fileTrash.move") }}</div>
         <p class="modal-confirm-text">{{ deleteConfirmText }}</p>
         <div class="modal-actions">
           <button class="btn-secondary" :disabled="opBusy" @click="cancelDeleteConfirm">{{ t("common.cancel") }}</button>
-          <button class="btn-danger" :disabled="opBusy" @click="confirmDelete">{{ t("files.deleteFile") }}</button>
+          <button class="btn-primary" :disabled="opBusy" @click="confirmDelete">{{ trashT("fileTrash.move") }}</button>
         </div>
         <div class="corner corner-tl"></div>
         <div class="corner corner-br"></div>
       </div>
     </div>
+    <R2TrashDialog v-if="showTrash" @close="showTrash = false" @restored="onTrashRestore" />
 
     <!-- Cross-source copy modal — batched + concurrent -->
     <div v-if="crossCopyModal" class="modal-backdrop" @click.self="closeCrossModal">
@@ -2500,8 +2496,6 @@ onBeforeUnmount(() => {
         <template v-else-if="ctxDir">
           <div class="ctx-header">{{ ctxDir.name }}</div>
           <button class="ctx-item" @click="ctxRun(() => enterDir(ctxDir!.name))"><Icon name="folder" /> {{ t("files.open") }}</button>
-          <!-- Folder move/delete/rename all go through the R2-only
-               moveFolder/deleteFolder endpoints. -->
           <template v-if="isR2 && canUpload">
             <div class="ctx-sep"></div>
             <button class="ctx-item" @click="ctxRun(() => startRenameDir(ctxDir!))"><Icon name="edit" /> {{ t("files.renameFolder") }}</button>

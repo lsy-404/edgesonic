@@ -9,7 +9,7 @@ import Icon from "../components/Icon.vue";
 import { FluentSelect } from "@platform-kit/fluent/vue";
 
 const { t } = useI18n();
-const { isAdmin, isSuperAdmin, storageFetch, storagePost, crossCopy } = useAuth();
+const { isAdmin, isSuperAdmin, hasPerm, storageFetch, storagePost, crossCopy } = useAuth();
 
 type ScanState = "idle" | "running" | "completed" | "failed";
 
@@ -118,47 +118,52 @@ function pollScanStatus(): Promise<void> {
   pollController = controller;
   pollInFlight = (async () => {
     try {
-    const xml = await storageFetch("scan/status", undefined, controller.signal);
-    if (controller.signal.aborted || !mounted) return;
-    const rows = parseXmlAttrs(xml, "source");
-    if (!rows.length) return;
-    // Map source.id → latest job row
-    const byId = new Map<string, Record<string, string>>();
-    for (const r of rows) if (r.id) byId.set(r.id, r);
+      const xml = await storageFetch("scan/status", undefined, controller.signal);
+      if (controller.signal.aborted || !mounted) return;
+      const rows = parseXmlAttrs(xml, "source");
+      if (!rows.length) return;
+      // Map source.id → latest job row
+      const byId = new Map<string, Record<string, string>>();
+      for (const r of rows) if (r.id) byId.set(r.id, r);
 
-    sources.value = sources.value.map((s) => {
-      const r = byId.get(s.id);
-      if (!r) return s;
-      const status = parseScanState(r.status || "idle");
-      const snap: ScanJobSnapshot = {
-        jobId: r.jobId || "",
-        status,
-        total: parseInt(r.total || "0", 10) || 0,
-        scanned: parseInt(r.scanned || "0", 10) || 0,
-        startedAt: parseInt(r.startedAt || "0", 10) || 0,
-        endedAt: r.endedAt ? parseInt(r.endedAt, 10) || null : null,
-        error: r.error || null,
-      };
-      if (snap.jobId) recordHistory(s.id, snap);
-      // If status flipped from running → completed, refresh last_sync.
-      const flippedDone = s.scanStatus === "running" && status === "completed";
-      if (flippedDone) {
-        // Best-effort: re-pull /sources/list in background to refresh lastSync.
-        void load();
+      sources.value = sources.value.map((s) => {
+        const r = byId.get(s.id);
+        if (!r) return s;
+        const status = parseScanState(r.status || "idle");
+        const snap: ScanJobSnapshot = {
+          jobId: r.jobId || "",
+          status,
+          total: parseInt(r.total || "0", 10) || 0,
+          scanned: parseInt(r.scanned || "0", 10) || 0,
+          startedAt: parseInt(r.startedAt || "0", 10) || 0,
+          endedAt: r.endedAt ? parseInt(r.endedAt, 10) || null : null,
+          error: r.error || null,
+        };
+        if (snap.jobId) recordHistory(s.id, snap);
+        // If status flipped from running → completed, refresh last_sync.
+        const flippedDone = s.scanStatus === "running" && status === "completed";
+        if (flippedDone) {
+          // Best-effort: re-pull /sources/list in background to refresh lastSync.
+          void load();
+        }
+        // Clear the launching marker once the server confirms a job exists.
+        if (snap.jobId) launching.value.delete(s.id);
+        return {
+          ...s,
+          scanStatus: status,
+          scanJobId: snap.jobId || s.scanJobId,
+          scanTotal: snap.total,
+          scanScanned: snap.scanned,
+          scanStartedAt: snap.startedAt || s.scanStartedAt,
+          scanEndedAt: snap.endedAt,
+          scanError: snap.error,
+        };
+      });
+      const resumable = rows.filter((row) => row.resumable === "true" && row.jobId)
+        .slice(0, 3).map((row) => row.jobId);
+      if (resumable.length > 0 && hasPerm("manage_sources")) {
+        await storagePost("scan/resume", { jobIds: resumable });
       }
-      // Clear the launching marker once the server confirms a job exists.
-      if (snap.jobId) launching.value.delete(s.id);
-      return {
-        ...s,
-        scanStatus: status,
-        scanJobId: snap.jobId || s.scanJobId,
-        scanTotal: snap.total,
-        scanScanned: snap.scanned,
-        scanStartedAt: snap.startedAt || s.scanStartedAt,
-        scanEndedAt: snap.endedAt,
-        scanError: snap.error,
-      };
-    });
     } catch (error) {
       if (!isAbortError(error)) {
         // Network blip: keep current state, wait for next tick.
@@ -496,7 +501,9 @@ function formatStarted(ts: number): string {
 
 function statusLabel(s: Source): string {
   if (s.scanStatus === "running") {
-    if (s.scanTotal > 0) return t("sources.scanStatus.running", { scanned: s.scanScanned, total: s.scanTotal });
+    if (s.scanTotal > 0 || s.scanScanned > 0) {
+      return t("sources.scanStatus.running", { scanned: s.scanScanned, total: s.scanTotal || "…" });
+    }
     return t("sources.scanStatus.runningUnknown");
   }
   if (s.scanStatus === "completed") {

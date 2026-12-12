@@ -1,6 +1,8 @@
 
+
 <script setup lang="ts">
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { isSmartPlaylistId } from "../../../shared/smartPlaylists";
 import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -23,6 +25,7 @@ import { showInfo } from "../stores/toast";
 import { isInstrumentalTitle } from "../lib/instrumental";
 import type { ScrapeResult } from "../../../shared/scrape";
 import { buildLibrarySearchParams, buildLibrarySearchRoute, exactPageCount, LIBRARY_PAGE_SIZES, validPageTarget, visibleLibraryItems, type LibraryLoadMode, type LibraryPageSize } from "../lib/librarySearch";
+import OfflineCollectionAction from "../components/OfflineCollectionAction.vue";
 import { foldAlbumDisplayCards, type AlbumDisplayGroupSummary, type AlbumDisplayCard } from "../lib/albumDisplayGroups";
 import { FluentSelect } from "@platform-kit/fluent/vue";
 
@@ -1566,7 +1569,7 @@ async function openAddToPlaylist(songId: string, title: string) {
   addPlaylistLoading.value = true;
   try {
     const xml = await authFetch("getPlaylists");
-    addPlaylistList.value = parseXmlAttrs(xml, "playlist").map((p) => ({
+    addPlaylistList.value = parseXmlAttrs(xml, "playlist").filter((p) => !isSmartPlaylistId(p.id || "")).map((p) => ({
       id: p.id || "",
       name: p.name || "",
       songCount: p.songCount || "0",
@@ -1692,6 +1695,8 @@ onUnmounted(() => window.removeEventListener("click", onWindowClick));
           @error="onStarError"
         />
         <button v-if="currentAlbum && albumSongs.length" class="btn-primary" @click="playAlbumFromStart"><Icon name="play" /> {{ t("library.playAlbum") }}</button>
+        <OfflineCollectionAction v-if="currentAlbum" kind="album" :id="currentAlbum.id" :title="currentAlbum.name"
+          :tracks="songs" :loading="loading" />
         <ListOptionsMenu
           v-if="currentAlbum"
           :open="optionsOpen"

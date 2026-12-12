@@ -110,6 +110,7 @@ function makeD1(sqlite: DatabaseSync): any {
 function buildDb() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
+    CREATE TABLE storage_entries (source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
     CREATE TABLE song_masters (
       id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL,
       album_artist_id TEXT, title TEXT NOT NULL, sort_title TEXT,

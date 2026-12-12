@@ -28,6 +28,7 @@ db.exec(`
     created_at INTEGER, updated_at INTEGER
   );
   CREATE TABLE song_artists(song_id TEXT, artist_id TEXT, position INTEGER);
+  CREATE TABLE storage_entries(source_id TEXT, instance_id TEXT, kind TEXT, path TEXT);
   CREATE TABLE song_instances(
     id TEXT PRIMARY KEY, master_id TEXT, missing INTEGER, storage_uri TEXT, suffix TEXT,
     content_type TEXT, bit_rate INTEGER, size INTEGER, duration INTEGER

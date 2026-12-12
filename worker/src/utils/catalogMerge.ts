@@ -7,8 +7,10 @@
 // physical instances themselves. Nothing here touches storage except
 // retireInstance, which callers invoke explicitly after a merge.
 
+import { ensureListeningHistory } from "./listeningHistory";
 import { getSourceCredentials } from "../adapters/index";
 import { r2KeyFromUri } from "./storageResolver";
+import { lockR2HardDelete, unlockR2HardDelete } from "./storageTrash";
 
 export interface MergeableMaster {
   id: string;
@@ -141,6 +143,7 @@ export function masterMergeStatements(
          updated_at = MAX(bookmarks.updated_at, excluded.updated_at)`,
     ).bind(survivorId, duplicate.id),
     db.prepare("DELETE FROM bookmarks WHERE song_master_id = ?").bind(duplicate.id),
+    db.prepare("UPDATE listening_history_events SET song_id = ? WHERE song_id = ?").bind(survivorId, duplicate.id),
     db.prepare("UPDATE playlist_songs SET song_master_id = ? WHERE song_master_id = ?").bind(survivorId, duplicate.id),
     db.prepare("UPDATE share_entries SET song_master_id = ? WHERE song_master_id = ?").bind(survivorId, duplicate.id),
     db.prepare("UPDATE now_playing SET song_id = ? WHERE song_id = ?").bind(survivorId, duplicate.id),
@@ -201,6 +204,7 @@ export async function mergeSongMasters(
   const duplicates = ids.map((id) => masters.get(id)).filter((row): row is MergeableMaster => !!row);
   if (duplicates.length === 0) return { survivorId, mergedIds: [], touchedAlbumIds: [] };
 
+  await ensureListeningHistory(db);
   await rewritePlayQueues(db, duplicates.map((row) => row.id), survivorId, now);
   const statements = duplicates.flatMap((duplicate) => masterMergeStatements(db, survivorId, duplicate, now));
   for (const duplicate of duplicates) {
@@ -336,6 +340,17 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
     "SELECT id, master_id, source_id, storage_uri, storage_object_id FROM song_instances WHERE id = ?",
   ).bind(instanceId).first<RetirableInstance>();
   if (!instance) return [{ instanceId, ok: true, storageDeleted: false }];
+  const archived = await db.prepare(
+    `WITH RECURSIVE lineage(id) AS (
+       SELECT ?1
+       UNION
+       SELECT si.parent_instance_id FROM song_instances si JOIN lineage ON si.id = lineage.id
+         WHERE si.parent_instance_id IS NOT NULL AND si.source_type IN ('cached', 'transcoded')
+     )
+     SELECT entry.id FROM storage_entries entry JOIN lineage ON lineage.id = entry.instance_id
+       WHERE entry.source_id = 'r2-trash' LIMIT 1`,
+  ).bind(instanceId).first();
+  if (archived) return [{ instanceId, ok: false, storageDeleted: false, error: "An entry for this instance is in the trash" }];
 
   const results: RetireResult[] = [];
   const children = (await db.prepare("SELECT id FROM song_instances WHERE parent_instance_id = ? AND id != ?")
@@ -350,6 +365,9 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
   try {
     const target = await storageTarget(db, instance);
     if (target?.kind === "r2") {
+      if (target.objectId && !await lockR2HardDelete(db, target.objectId, { instanceId })) {
+        return [...results, { instanceId, ok: false, storageDeleted: false, error: "The storage references changed during deletion" }];
+      }
       await env.MUSIC_BUCKET.delete(target.key);
       storageDeleted = true;
       deleteObjectId = target.objectId;
@@ -394,6 +412,7 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
     ).bind(deleteObjectId, deleteObjectId, deleteObjectId));
   }
   await db.batch(statements);
+  if (deleteObjectId) await unlockR2HardDelete(db, deleteObjectId);
   return [...results, { instanceId, ok: true, storageDeleted }];
 }
 
@@ -407,8 +426,11 @@ async function storageTarget(db: D1Database, instance: RetirableInstance): Promi
   if (instance.storage_object_id) {
     const object = await db.prepare(
       `SELECT physical_key,
-              (SELECT COUNT(*) FROM storage_entries WHERE object_id = ?1 AND (instance_id IS NULL OR instance_id != ?2)) AS entry_refs,
-              (SELECT COUNT(*) FROM song_instances WHERE storage_object_id = ?1 AND id != ?2) AS instance_refs
+              (SELECT COUNT(*) FROM storage_entries WHERE object_id = ?1
+                AND (instance_id IS NOT ?2 OR source_id = 'r2-trash')) AS entry_refs,
+              (SELECT COUNT(*) FROM song_instances WHERE id != ?2 AND (
+                storage_object_id = ?1 OR storage_uri IN ('r2://' || storage_objects.physical_key, 'r2://' || storage_objects.legacy_key)
+              )) AS instance_refs
        FROM storage_objects WHERE id = ?1`,
     ).bind(instance.storage_object_id, instance.id).first<{ physical_key: string; entry_refs: number; instance_refs: number }>();
     if (!object) return null;

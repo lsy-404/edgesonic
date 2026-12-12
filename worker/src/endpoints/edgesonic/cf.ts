@@ -65,7 +65,7 @@ cfRoutes.use("/cf/*", permissionMiddleware("manage_cloudflare"));
 // env.WORKER_NAME (wrangler.toml [vars]) so a renamed deployment picks up the
 // new name without a code change. Falls back to "edgesonic" for deployments
 // that haven't yet added WORKER_NAME to their [vars].
-function scriptName(env: { WORKER_NAME?: string }): string {
+export function scriptName(env: { WORKER_NAME?: string }): string {
   return env.WORKER_NAME || "edgesonic";
 }
 

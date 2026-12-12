@@ -32,7 +32,7 @@ import { taskTypeLabelKey, type WorkTaskType } from "../lib/workTypes";
 import { dispatchMissingMetadataPages } from "../lib/missingMetadataDispatch";
 import MetadataReviewPanel from "../components/MetadataReviewPanel.vue";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const router = useRouter();
 const pool = useWorkSocket();
 const { edgesonicFetch, edgesonicPost, isAdmin, hasPerm } = useAuth();
@@ -278,6 +278,7 @@ onBeforeUnmount(() => {
         <span class="toggle-indicator" aria-hidden="true"></span>
         {{ active ? t("workMode.stop") : t("workMode.start") }}
       </button>
+      <button v-if="hasPerm('dispatch_work') || hasPerm('manage_sources')" class="exit" type="button" @click="router.push('/tools/jobs')">{{ locale === 'zh-CN' ? '后台任务' : 'Background jobs' }}</button>
       <button class="exit" type="button" @click="exit">{{ t("workMode.exit") }}</button>
     </header>
 

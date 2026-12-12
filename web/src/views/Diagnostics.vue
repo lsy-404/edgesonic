@@ -4,7 +4,7 @@
 // Library diagnostics: scan → review the planned change → fix one item or the
 // selected items of a category. Every fix is re-planned by the worker against
 // current rows, so a stale page is refused rather than applied.
-import { computed, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAuth } from "../api";
 import Icon from "../components/Icon.vue";
@@ -60,6 +60,9 @@ const { isUser, hasPerm, edgesonicFetch, edgesonicPost } = useAuth();
 
 const report = ref<Report | null>(null);
 const scanning = ref(false);
+const scanProgress = ref("");
+let scanController: AbortController | undefined;
+onBeforeUnmount(() => scanController?.abort());
 const scanError = ref("");
 const tab = ref<Tab>("songs");
 const bulkProgress = ref("");
@@ -89,10 +92,47 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 async function scan() {
   if (scanning.value) return;
   scanning.value = true;
+  scanProgress.value = t("diagnostics.scanningHint");
   scanError.value = "";
+  const controller = new AbortController();
+  scanController = controller;
   try {
-    const data = JSON.parse(await edgesonicFetch("diagnostics/scan")) as Report;
-    if (!data.ok) throw new Error(data.error || "scan failed");
+    type Page = Report & { next: { phase: string; after: string; revision?: string } | null; processed: number };
+    let cursor: Page["next"] = { phase: "index", after: "" };
+    let data: Report | undefined;
+    let processed = 0;
+    while (cursor) {
+      const page: Page = JSON.parse(await edgesonicFetch("diagnostics/scan", cursor, controller.signal));
+      if (controller.signal.aborted) return;
+      if (page.error === "catalog_changed") {
+        report.value = null;
+        throw new Error(t("diagnostics.catalogChanged"));
+      }
+      if (!page.ok) throw new Error(page.error || "scan failed");
+      if (!data) {
+        data = { ...page, totals: { songs: 0, albums: 0, folders: 0, errors: 0 },
+          songs: [], albums: [], folders: [], errors: [] };
+      }
+      for (const key of tabs) data.totals[key] += page.totals[key];
+      if (page.songs.length) {
+        const rank = { exact: 0, high: 1, medium: 2 };
+        data.songs = data.songs.concat(page.songs)
+          .sort((a, b) => rank[a.confidence] - rank[b.confidence] || a.key.localeCompare(b.key)).slice(0, 300);
+      }
+      if (page.albums.length) {
+        data.albums = data.albums.concat(page.albums).sort((a, b) => a.key.localeCompare(b.key)).slice(0, 300);
+      }
+      if (page.folders.length) {
+        data.folders = data.folders.concat(page.folders).sort((a, b) =>
+          a.folder.localeCompare(b.folder, undefined, { numeric: true, sensitivity: "base" })
+          || a.albumName.localeCompare(b.albumName, undefined, { numeric: true, sensitivity: "base" })).slice(0, 300);
+      }
+      data.errors.push(...page.errors.slice(0, 1200 - data.errors.length));
+      processed += page.processed;
+      cursor = page.next;
+      if (cursor) scanProgress.value = t("diagnostics.processed", { n: processed });
+    }
+    if (!data) return;
     for (const key of Object.keys(states)) delete states[key];
     for (const group of data.songs) {
       Object.assign(stateOf(`song:${group.key}`), { survivorId: group.survivorId, mode: group.defaultMode, selected: group.confidence !== "medium" });
@@ -103,8 +143,9 @@ async function scan() {
     for (const issue of data.errors) stateOf(`error:${issue.kind}:${issue.id}`).selected = !!issue.fix;
     report.value = data;
   } catch (error) {
-    scanError.value = errorText(error);
+    if (!controller.signal.aborted) scanError.value = errorText(error);
   } finally {
+    scanController = undefined;
     scanning.value = false;
   }
 }
@@ -364,9 +405,12 @@ function statusClass(status: Status): string {
       </div>
       <div class="header-actions">
         <RouterLink to="/tools" class="btn-secondary btn-sm">{{ t("diagnostics.back") }}</RouterLink>
-        <button v-if="canUse" type="button" class="btn-primary btn-sm" :disabled="scanning || bulkRunning" @click="scan">
+        <button v-if="scanning" type="button" class="btn-secondary btn-sm" @click="scanController?.abort()">
+          {{ t("common.cancel") }}
+        </button>
+        <button v-else-if="canUse" type="button" class="btn-primary btn-sm" :disabled="bulkRunning" @click="scan">
           <Icon name="refresh" size="16" />
-          {{ scanning ? t("diagnostics.scanning") : report ? t("diagnostics.rescan") : t("diagnostics.scan") }}
+          {{ report ? t("diagnostics.rescan") : t("diagnostics.scan") }}
         </button>
       </div>
     </div>
@@ -378,8 +422,8 @@ function statusClass(status: Status): string {
 
     <template v-else>
       <p v-if="scanError" class="diag-error">{{ scanError }}</p>
-      <div v-if="!report" class="card diag-empty">
-        <p>{{ scanning ? t("diagnostics.scanningHint") : t("diagnostics.emptyHint") }}</p>
+      <div v-if="scanning || !report" class="card diag-empty" role="status">
+        <p>{{ scanning ? scanProgress : t("diagnostics.emptyHint") }}</p>
       </div>
 
       <template v-else>

@@ -1,6 +1,4 @@
-const { clampVolume, toggledVolume, volumePercent } = await import(
-  new URL("../../web/src/components/PlayerVolumeControl.ts", import.meta.url).href,
-);
+import { clampVolume, toggledVolume, volumePercent } from "../../web/src/components/PlayerVolumeControl.ts";
 
 let failures = 0;
 function assert(condition: unknown, message: string) {

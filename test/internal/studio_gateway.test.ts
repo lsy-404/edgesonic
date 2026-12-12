@@ -165,6 +165,10 @@ function buildDatabase(): DatabaseSync {
       title TEXT NOT NULL, sort_title TEXT, track INTEGER, disc INTEGER, duration INTEGER, genre TEXT,
       compilation INTEGER DEFAULT 0, participants TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
     );
+    CREATE TABLE song_artists (
+      song_id TEXT NOT NULL, artist_id TEXT NOT NULL, position INTEGER DEFAULT 0,
+      PRIMARY KEY (song_id, artist_id)
+    );
     CREATE TABLE song_instances (
       id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT, storage_uri TEXT NOT NULL,
       storage_object_id TEXT, suffix TEXT, content_type TEXT, size INTEGER, bit_rate INTEGER, duration INTEGER,

@@ -31,8 +31,10 @@
 // Cross-server song identity: IDs differ per server, so songs are matched by
 // title + artist (+ duration tolerance) via the peer's search3.
 
+import { isSmartPlaylistId } from "../../../shared/smartPlaylists";
 import { md5 } from "./md5";
 import { createQueries } from "../db/queries";
+import { TRASHED_SONGS, VISIBLE_SONGS } from "../db/visibility";
 
 const SYNC_LAST_TS_KEY = "cron:last_peer_sync_ts";
 
@@ -118,7 +120,7 @@ async function saveSnapshot(db: D1Database, username: string, snap: { stars: str
   ).bind(username, JSON.stringify(snap), Math.floor(Date.now() / 1000)).run();
 }
 
-// snapshot.playlists maps a normalised playlist name → sorted song keys
+// snapshot.playlists maps a normalised playlist name → ordered song keys
 // (title|artist). Using the name as the key mirrors how outbound matches an
 // existing peer playlist, so the inbound diff is symmetric.
 function playlistKey(name: string): string {
@@ -256,9 +258,12 @@ export async function pushPlaylistUpsert(db: D1Database, username: string, playl
     const ownerIsLocalUser = meta.owner === username;
     const isPublic = meta.public === 1;
     if (!shouldSyncPlaylist(cfg, ownerIsLocalUser, isPublic, meta.name)) return;
+    const hidden = await db.prepare(`SELECT 1 AS found FROM playlist_songs
+      WHERE playlist_id = ? AND song_master_id IN (${TRASHED_SONGS}) LIMIT 1`).bind(playlistId).first();
+    if (hidden) return;
     const songs = await db.prepare(
       `SELECT sm.id AS id, sm.title AS title, ar.name AS artist, sm.duration AS duration
-         FROM playlist_songs ps JOIN song_masters sm ON sm.id = ps.song_master_id
+         FROM playlist_songs ps JOIN ${VISIBLE_SONGS} sm ON sm.id = ps.song_master_id
          LEFT JOIN artists ar ON ar.id = sm.artist_id
         WHERE ps.playlist_id = ? ORDER BY ps.position ASC`,
     ).bind(playlistId).all<{ id: string; title: string; artist: string | null; duration: number | null }>();
@@ -288,37 +293,53 @@ export async function pushPlaylistUpsert(db: D1Database, username: string, playl
 
 // ── INBOUND: peer → local (hourly cron, delta vs stored snapshot) ────────────
 
-async function localStarWrite(db: D1Database, username: string, songId: string, star: boolean): Promise<void> {
+async function localStarWrite(db: D1Database, username: string, added: string[], removed: string[]): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
-  if (star) {
-    await db.prepare(
-      "INSERT INTO annotations (user_id, item_id, item_type, starred, starred_at) VALUES (?, ?, 'song', 1, ?) ON CONFLICT(user_id, item_id, item_type) DO UPDATE SET starred = 1, starred_at = ?",
-    ).bind(username, songId, now, now).run();
-  } else {
-    await db.prepare(
-      "UPDATE annotations SET starred = 0, starred_at = NULL WHERE user_id = ? AND item_id = ? AND item_type = 'song'",
-    ).bind(username, songId).run();
-  }
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < added.length; i += 500) statements.push(db.prepare(
+    `INSERT INTO annotations (user_id, item_id, item_type, starred, starred_at)
+     SELECT ?1, value, 'song', 1, ?2 FROM json_each(?3) WHERE true
+     ON CONFLICT(user_id, item_id, item_type) DO UPDATE SET starred = 1, starred_at = excluded.starred_at`,
+  ).bind(username, now, JSON.stringify(added.slice(i, i + 500))));
+  for (let i = 0; i < removed.length; i += 500) statements.push(db.prepare(
+    `UPDATE annotations SET starred = 0, starred_at = NULL WHERE user_id = ?1 AND item_type = 'song'
+     AND item_id IN (SELECT value FROM json_each(?2))`,
+  ).bind(username, JSON.stringify(removed.slice(i, i + 500))));
+  for (let i = 0; i < statements.length; i += 40) await db.batch(statements.slice(i, i + 40));
 }
 
-// Match a peer song (title/artist/duration) to a local song id via local search.
-async function findLocalSong(db: D1Database, title: string, artist: string, duration: number | null): Promise<string | null> {
-  const rows = await db.prepare(
-    `SELECT sm.id AS id, ar.name AS artist, sm.duration AS duration
-       FROM song_masters sm LEFT JOIN artists ar ON ar.id = sm.artist_id
-      WHERE lower(sm.title) = lower(?) LIMIT 20`,
-  ).bind(title).all<{ id: string; artist: string | null; duration: number | null }>();
-  const na = norm(artist);
-  let best: string | null = null;
-  for (const r of rows.results) {
-    const ra = norm(r.artist || "");
-    const artistOk = !na || !ra || ra === na || ra.includes(na) || na.includes(ra);
-    if (!artistOk) continue;
-    if (duration && r.duration && Math.abs(r.duration - duration) > 3) continue;
-    best = r.id;
-    if (ra === na) break;
+async function findLocalSongs(db: D1Database, songs: Pick<PeerSong, "title" | "artist" | "duration">[]): Promise<(string | null)[]> {
+  const sqliteLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const titles = [...new Set(songs.map((s) => sqliteLower(s.title)))];
+  const candidates = new Map<string, { id: string; artist: string | null; duration: number | null }[]>();
+  for (let i = 0; i < titles.length; i += 500) {
+    const rows = await db.prepare(`WITH wanted AS MATERIALIZED (SELECT value AS title FROM json_each(?)),
+      ranked AS (
+        SELECT lower(sm.title) AS title, sm.id, ar.name AS artist, sm.duration,
+          ROW_NUMBER() OVER (PARTITION BY lower(sm.title) ORDER BY sm.rowid) AS rank
+        FROM song_masters sm LEFT JOIN artists ar ON ar.id = sm.artist_id
+        WHERE lower(sm.title) IN (SELECT title FROM wanted) AND sm.id NOT IN (${TRASHED_SONGS})
+      ) SELECT title, id, artist, duration FROM ranked WHERE rank <= 20 ORDER BY title, rank`)
+      .bind(JSON.stringify(titles.slice(i, i + 500)))
+      .all<{ title: string; id: string; artist: string | null; duration: number | null }>();
+    for (const row of rows.results) {
+      const list = candidates.get(row.title) ?? [];
+      list.push(row);
+      candidates.set(row.title, list);
+    }
   }
-  return best;
+  return songs.map((song) => {
+    const na = norm(song.artist);
+    let best: string | null = null;
+    for (const row of candidates.get(sqliteLower(song.title)) ?? []) {
+      const ra = norm(row.artist || "");
+      if (na && ra && ra !== na && !ra.includes(na) && !na.includes(ra)) continue;
+      if (song.duration && row.duration && Math.abs(row.duration - song.duration) > 3) continue;
+      best = row.id;
+      if (ra === na) break;
+    }
+    return best;
+  });
 }
 
 // ── playlist inbound helpers ────────────────────────────────────────────────
@@ -330,31 +351,17 @@ async function localPlaylistByName(db: D1Database, username: string, name: strin
   return row ?? null;
 }
 
-async function localPlaylistSongKeys(db: D1Database, playlistId: string): Promise<string[]> {
-  const rows = await db.prepare(
-    `SELECT sm.title AS title, ar.name AS artist
-       FROM playlist_songs ps JOIN song_masters sm ON sm.id = ps.song_master_id
-       LEFT JOIN artists ar ON ar.id = sm.artist_id
-      WHERE ps.playlist_id = ? ORDER BY ps.position ASC`,
-  ).bind(playlistId).all<{ title: string; artist: string | null }>();
-  return rows.results.map((r) => songKey(r.title, r.artist || ""));
-}
-
 // Create or replace a local playlist so its entries mirror the peer's song
 // keys. Owns the playlist as the syncing user so they can edit it locally.
 async function localPlaylistMirror(db: D1Database, username: string, name: string, peerSongs: PeerSong[], isPublic: boolean): Promise<void> {
-  const localIds: string[] = [];
-  for (const s of peerSongs) {
-    const lid = await findLocalSong(db, s.title, s.artist, s.duration);
-    if (lid) localIds.push(lid);
-  }
+  const localIds = (await findLocalSongs(db, peerSongs)).filter((id): id is string => id !== null);
   const existing = await localPlaylistByName(db, username, name);
   const queries = createQueries(db);
   if (existing) {
     // Only mirror if we own it; never mutate another user's playlist even if
     // it's public and named in a custom scope — that would be destructive.
     if (existing.owner !== username) return;
-    await queries.replacePlaylistSongs(existing.id, localIds);
+    await queries.mergeSyncedPlaylistSongs(existing.id, localIds);
     await queries.updatePlaylistMeta(existing.id, { isPublic });
   } else {
     const newId = crypto.randomUUID().substring(0, 12);
@@ -384,33 +391,34 @@ export async function runInboundSync(db: D1Database, username: string): Promise<
     .map<PeerSong>((s) => ({ id: String(s.id), title: String(s.title || ""), artist: String(s.artist || ""), duration: typeof s.duration === "number" ? s.duration : null }));
   const peerKeys = new Set(peerSongs.map((s) => songKey(s.title, s.artist)));
 
-  let starsAdded = 0, starsRemoved = 0;
-
-  for (const s of peerSongs) {
-    const key = songKey(s.title, s.artist);
-    if (prevStars.has(key)) continue;
-    const localId = await findLocalSong(db, s.title, s.artist, s.duration);
-    if (localId) { await localStarWrite(db, username, localId, true); starsAdded++; }
-  }
-  for (const key of prevStars) {
-    if (peerKeys.has(key)) continue;
+  const additions = peerSongs.filter((s) => !prevStars.has(songKey(s.title, s.artist)));
+  const removals = [...prevStars].filter((key) => !peerKeys.has(key)).map((key) => {
     const [title, artist] = key.split("|");
-    const localId = await findLocalSong(db, title, artist, null);
-    if (localId) { await localStarWrite(db, username, localId, false); starsRemoved++; }
-  }
+    return { title, artist, duration: null };
+  });
+  const matched = await findLocalSongs(db, [...additions, ...removals]);
+  const added = matched.slice(0, additions.length).filter((id): id is string => id !== null);
+  const removed = matched.slice(additions.length).filter((id): id is string => id !== null);
+  await localStarWrite(db, username, added, removed);
+  const starsAdded = added.length, starsRemoved = removed.length;
 
   // ── playlists ──
   // Pull the peer's playlist index, filter by the configured scope, then
   // fetch each entry list. The snapshot stores the previous run's view of
-  // each playlist as a sorted song-key list; we diff against the peer's
-  // current list and apply create / replace / delete locally.
+  // each playlist as an ordered song-key list; we diff against the peer's
+  // current ordered list and apply create / replace / delete locally.
   let playlistsTouched = 0;
-  const nextPlaylists: Record<string, string[]> = {};
+  let nextPlaylists: Record<string, string[]> = {};
   try {
     const plRes = await peerCall(cfg, "getPlaylists");
     const pls = asArray<Record<string, unknown>>((plRes?.playlists as Record<string, unknown> | undefined)?.playlist);
     for (const p of pls) {
       const name = String(p.name || "");
+      if (isSmartPlaylistId(String(p.id || ""))) {
+        const key = playlistKey(name);
+        if (key in prevPlaylists) nextPlaylists[key] = prevPlaylists[key];
+        continue;
+      }
       const ownerIsPeerUser = String(p.owner || "") === cfg.username;
       const isPublic = p.public === true || p.public === 1 || p.public === "1" || p.public === "true";
       if (!shouldSyncPlaylist(cfg, ownerIsPeerUser, isPublic, name)) continue;
@@ -420,12 +428,11 @@ export async function runInboundSync(db: D1Database, username: string): Promise<
       const entries = asArray<Record<string, unknown>>((detail?.playlist as Record<string, unknown> | undefined)?.entry)
         .map<PeerSong>((e) => ({ id: String(e.id), title: String(e.title || ""), artist: String(e.artist || ""), duration: typeof e.duration === "number" ? e.duration : null }));
       const entryKeys = entries.map((e) => songKey(e.title, e.artist));
-      entryKeys.sort();
       nextPlaylists[playlistKey(name)] = entryKeys;
 
-      const prev = prevPlaylists[playlistKey(name)] ?? [];
+      const prev = prevPlaylists[playlistKey(name)];
       const same =
-        prev.length === entryKeys.length &&
+        prev !== undefined && prev.length === entryKeys.length &&
         entryKeys.every((k, i) => k === prev[i]);
       if (same) continue;
 
@@ -442,7 +449,7 @@ export async function runInboundSync(db: D1Database, username: string): Promise<
       await localPlaylistDeleteIfOwned(db, username, key);
       playlistsTouched++;
     }
-  } catch { /* best-effort; star sync already succeeded */ }
+  } catch { nextPlaylists = prevPlaylists; }
 
   await saveSnapshot(db, username, { stars: Array.from(peerKeys), playlists: nextPlaylists });
   return { starsAdded, starsRemoved, playlistsTouched };

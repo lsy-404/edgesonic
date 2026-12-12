@@ -416,7 +416,7 @@ export async function lookupUser(db: D1Database, username: string): Promise<User
 // ============================================================================
 export const authMiddleware = createMiddleware<{
   Bindings: Env;
-  Variables: { user: User; authMethod: AuthMethod; authSource?: "cookie" | "query" | "relay"; sessionAuthSource?: "local" | "sso"; streamProxyStrategy?: string; rateLimitDeviceId?: string };
+  Variables: { user: User; authMethod: AuthMethod; authSource?: "cookie" | "query" | "relay"; sessionAuthSource?: "local" | "sso"; streamProxyStrategy?: string; rateLimitDeviceId?: string; sessionId?: string };
 }>(async (c, next) => {
   const path = new URL(c.req.url).pathname;
 
@@ -608,6 +608,7 @@ export const authMiddleware = createMiddleware<{
     authMethod = "session";
     authSource = "cookie";
     rateLimitDeviceSource = cookieSession.id;
+    c.set("sessionId", cookieSession.id);
     c.set("streamProxyStrategy", cookieSession.streamProxyStrategy);
   }
 

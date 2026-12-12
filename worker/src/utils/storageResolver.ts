@@ -125,6 +125,40 @@ export async function ensureR2Folder(db: D1Database, folderPath: string, now = M
   return parentId;
 }
 
+export async function prepareR2FileEntry(db: D1Database, input: {
+  logicalPath: string;
+  objectId: string;
+  instanceId?: string | null;
+  companionOf?: string | null;
+  createOnly?: boolean;
+  now: number;
+}): Promise<{ entryId: string; statement: D1PreparedStatement }> {
+  const { parentPath, displayName } = splitR2LogicalPath(input.logicalPath);
+  await ensureR2Source(db, input.now);
+  const parentId = await ensureR2Folder(db, parentPath, input.now);
+  const existing = input.createOnly ? null : await db.prepare(
+    "SELECT id FROM storage_entries WHERE source_id = ? AND path = ?",
+  ).bind(R2_SOURCE_ID, input.logicalPath).first<{ id: string }>();
+  const entryId = existing?.id || `se-${crypto.randomUUID().replace(/-/g, "")}`;
+  const statement = db.prepare(
+    `INSERT INTO storage_entries
+       (id, source_id, parent_id, path, display_name, kind, object_id, instance_id, companion_of, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'file', ?, ?, ?, ?, ?)
+     ${input.createOnly ? "" : `ON CONFLICT(id) DO UPDATE SET
+       parent_id = excluded.parent_id,
+       path = excluded.path,
+       display_name = excluded.display_name,
+       object_id = excluded.object_id,
+       instance_id = COALESCE(excluded.instance_id, storage_entries.instance_id),
+       companion_of = COALESCE(excluded.companion_of, storage_entries.companion_of),
+       updated_at = excluded.updated_at`}`,
+  ).bind(
+    entryId, R2_SOURCE_ID, parentId, input.logicalPath, displayName,
+    input.objectId, input.instanceId ?? null, input.companionOf ?? null, input.now, input.now,
+  );
+  return { entryId, statement };
+}
+
 export async function registerR2Object(
   db: D1Database,
   input: {
@@ -139,6 +173,7 @@ export async function registerR2Object(
     lastModified?: number | null;
     instanceId?: string | null;
     companionOf?: string | null;
+    createOnly?: boolean;
     now?: number;
   },
 ): Promise<{ objectId: string; physicalKey: string; entryId: string }> {
@@ -146,9 +181,7 @@ export async function registerR2Object(
   const suffix = normalizeSuffix(input.suffix);
   const objectId = input.objectId || createStableObjectId(`${input.legacyKey || "new"}:${crypto.randomUUID()}`);
   const physicalKey = input.physicalKey || createStableObjectKey(objectId, suffix);
-  const { parentPath, displayName } = splitR2LogicalPath(input.logicalPath);
-  await ensureR2Source(db, now);
-  const parentId = await ensureR2Folder(db, parentPath, now);
+  const { entryId, statement } = await prepareR2FileEntry(db, { ...input, objectId, now });
 
   await db.prepare(
     `INSERT INTO storage_objects
@@ -168,26 +201,7 @@ export async function registerR2Object(
     input.size ?? null, input.etag ?? null, input.lastModified ?? null, now, now,
   ).run();
 
-  const existing = await db.prepare(
-    "SELECT id FROM storage_entries WHERE source_id = ? AND path = ?",
-  ).bind(R2_SOURCE_ID, input.logicalPath).first<{ id: string }>();
-  const entryId = existing?.id || `se-${crypto.randomUUID().replace(/-/g, "")}`;
-  await db.prepare(
-    `INSERT INTO storage_entries
-       (id, source_id, parent_id, path, display_name, kind, object_id, instance_id, companion_of, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'file', ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       parent_id = excluded.parent_id,
-       path = excluded.path,
-       display_name = excluded.display_name,
-       object_id = excluded.object_id,
-       instance_id = COALESCE(excluded.instance_id, storage_entries.instance_id),
-       companion_of = COALESCE(excluded.companion_of, storage_entries.companion_of),
-       updated_at = excluded.updated_at`,
-  ).bind(
-    entryId, R2_SOURCE_ID, parentId, input.logicalPath, displayName,
-    objectId, input.instanceId ?? null, input.companionOf ?? null, now, now,
-  ).run();
+  await statement.run();
   return { objectId, physicalKey, entryId };
 }
 

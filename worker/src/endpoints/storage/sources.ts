@@ -21,6 +21,7 @@ import { permissionMiddleware, subsonicError } from "../../auth";
 import { subsonicOK } from "../../utils/xml";
 import { hasPermission } from "../../utils/permissions";
 import { ensureCacheTierColumns } from "../../utils/schema_patch";
+import { R2_TRASH_SOURCE_ID } from "../../utils/storageTrashSchema";
 import type { User } from "../../types/entities";
 
 const CACHE_TIERS = new Set(["off", "standard", "extended"]);
@@ -96,7 +97,7 @@ sourcesRoutes.get("/sources/list", async (c) => {
     `SELECT id, type, name, base_url, username,
             presign_username,
             root_path, region, last_sync, enabled, mode, cache_tier
-     FROM storage_sources ORDER BY created_at ASC`
+     FROM storage_sources WHERE id != '${R2_TRASH_SOURCE_ID}' ORDER BY created_at ASC`
   ).all<{
     id: string; type: string; name: string; base_url: string; username: string | null;
     presign_username: string | null;
@@ -227,6 +228,9 @@ sourcesRoutes.post("/sources/update", permissionMiddleware("manage_sources"), as
   if (!body.id) {
     return c.text(subsonicError(0, "Missing id"), 400, XML);
   }
+  if (body.id === R2_TRASH_SOURCE_ID) {
+    return c.text(subsonicError(70, "Source not found"), 404, XML);
+  }
   // validate mode if provided
   if (body.mode !== undefined && body.mode !== "library" && body.mode !== "sync_only") {
     return c.text(subsonicError(0, "Invalid mode: must be 'library' or 'sync_only'"), 400, XML);
@@ -258,7 +262,7 @@ sourcesRoutes.post("/sources/update", permissionMiddleware("manage_sources"), as
   if (sets.length === 0) {
     return c.text(subsonicError(0, "Nothing to update"), 400, XML);
   }
-  sets.push("updated_at = ?");
+  sets.push("updated_at = MAX(COALESCE(updated_at, 0) + 1, ?)");
   binds.push(Math.floor(Date.now() / 1000), body.id);
   const result = await db.prepare(`UPDATE storage_sources SET ${sets.join(", ")} WHERE id = ?`).bind(...binds).run();
   if (!result.meta.changes) {
@@ -292,6 +296,9 @@ sourcesRoutes.post("/sources/delete", permissionMiddleware("manage_sources"), as
   if (!body.id) {
     return c.text(subsonicError(0, "Missing id"), 400, XML);
   }
+  if (body.id === R2_TRASH_SOURCE_ID) {
+    return c.text(subsonicError(70, "Source not found"), 404, XML);
+  }
   // R2 is built-in; deleting the row is a no-op in practice (the next
   // /sources/list call resynthesises it), but reject explicitly so the
   // response isn't misleadingly "ok" for an action that didn't actually
@@ -300,6 +307,7 @@ sourcesRoutes.post("/sources/delete", permissionMiddleware("manage_sources"), as
     return c.text(subsonicError(0, "Cannot delete the built-in R2 source"), 400, XML);
   }
   const db = c.env.DB;
+  await db.prepare("UPDATE storage_sources SET enabled = 0 WHERE id = ?").bind(body.id).run();
   await removeSourceCatalog(db, body.id);
   await db.prepare("DELETE FROM storage_sources WHERE id = ?").bind(body.id).run();
   return c.text(subsonicOK({}), 200, XML);

@@ -4,7 +4,9 @@
 import { ref, computed, watch, onBeforeUnmount, onMounted, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { useAuth } from "./api";
+import { OverlayScrollbars } from "overlayscrollbars";
+import "overlayscrollbars/overlayscrollbars.css";
+import { offlineOwner, useAuth } from "./api";
 import PlayerBar from "./components/PlayerBar.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import MessageCenter from "./components/MessageCenter.vue";
@@ -37,7 +39,6 @@ const detail = useDetailStore();
 const mainRegion = ref<HTMLElement | null>(null);
 const sidebarScroll = ref<HTMLElement | null>(null);
 const selectionStyle = ref<Record<string, string>>({ opacity: "0" });
-let sidebarObserver: ResizeObserver | undefined;
 function updateSidebarSelection() {
   const container = sidebarScroll.value;
   const selected = container?.querySelector<HTMLElement>(".side-link.active");
@@ -47,29 +48,43 @@ function updateSidebarSelection() {
   }
   const bounds = container.getBoundingClientRect();
   const target = selected.getBoundingClientRect();
+  const top = target.top - bounds.top + container.scrollTop;
+  if (target.top < bounds.top) container.scrollTop = top - 12;
+  else if (target.bottom > bounds.bottom) container.scrollTop = top + target.height - container.clientHeight + 12;
   selectionStyle.value = {
     opacity: "1",
-    transform: `translateY(${target.top - bounds.top + container.scrollTop}px)`,
+    transform: `translateY(${top}px)`,
     left: `${target.left - bounds.left}px`,
     width: `${target.width}px`,
     height: `${target.height}px`,
   };
 }
-watch(sidebarScroll, (element) => {
-  sidebarObserver?.disconnect();
-  if (!element) return;
-  sidebarObserver = new ResizeObserver(updateSidebarSelection);
-  sidebarObserver.observe(element);
+watch(sidebarScroll, (viewport, _, onCleanup) => {
+  if (!viewport?.parentElement) return;
+  const bars = OverlayScrollbars({ target: viewport.parentElement, elements: { viewport } }, {
+    overflow: { x: "hidden", y: "scroll" },
+    scrollbars: { theme: "sidebar-bar", autoHide: "move", autoHideDelay: 1100, clickScroll: "instant", dragScroll: true },
+  });
+  const observer = new ResizeObserver(updateSidebarSelection);
+  observer.observe(viewport);
   updateSidebarSelection();
+  onCleanup(() => {
+    observer.disconnect();
+    bars.destroy();
+  });
 }, { flush: "post" });
-onBeforeUnmount(() => sidebarObserver?.disconnect());
 let ssoRefreshTimer: number | undefined;
+function refreshOfflinePermissions() {
+  if (isLoggedIn.value && offlineOwner.value) void fetchMe();
+}
 onMounted(() => {
+  window.addEventListener("online", refreshOfflinePermissions);
   ssoRefreshTimer = window.setInterval(() => {
     if (isLoggedIn.value && authSource.value === "sso") void refreshSsoSession();
   }, 4 * 60 * 1000);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("online", refreshOfflinePermissions);
   if (ssoRefreshTimer !== undefined) window.clearInterval(ssoRefreshTimer);
 });
 const demoMode = useDemoMode();
@@ -215,6 +230,7 @@ const groups = computed<NavGroup[]>(() => {
         { label: t("app.menu.library"), path: "/library", minLevel: 0, icon: "library" },
         { label: t("app.menu.starred"), path: "/starred", minLevel: 0, icon: "heart" },
         { label: t("app.menu.playlists"), path: "/playlists", minLevel: 0, icon: "playlist" },
+        ...(offlineOwner.value ? [{ label: t("offline.title"), path: "/offline", minLevel: 1, icon: "download" }] : []),
         { label: t("app.menu.videos"), path: "/videos", minLevel: 0, icon: "note" },
         { label: t("app.menu.radio"), path: "/radio", minLevel: 0, icon: "radio" },
         { label: t("app.menu.podcasts"), path: "/podcasts", minLevel: 0, icon: "podcast" },
@@ -402,21 +418,25 @@ onBeforeUnmount(() => {
     </nav>
 
     <aside id="main-sidebar" class="sidebar" :aria-label="t('app.primaryNavigation')">
-      <div ref="sidebarScroll" class="sidebar-scroll">
-        <div class="sidebar-selection" :style="selectionStyle" aria-hidden="true"></div>
-        <div v-for="g in groups" :key="g.label" class="nav-group">
-          <div class="nav-group-label">{{ g.label }}</div>
-          <router-link
-            v-for="item in g.items"
-            :key="item.path"
-            :to="item.path"
-            class="side-link"
-            :class="{ active: item.path === '/' ? route.path === '/' : route.path.startsWith(item.path) }"
-            @click="detail.close()"
-          >
-           <Icon :name="item.icon" :size="20" /><span>{{ item.label }}</span>
-          </router-link>
-        </div>
+      <div class="sidebar-scroll-host" data-overlayscrollbars-initialize>
+        <nav ref="sidebarScroll" class="sidebar-scroll" tabindex="0" :aria-label="t('app.primaryNavigation')" @keydown.space.self.stop>
+          <div class="sidebar-selection" :style="selectionStyle" aria-hidden="true"></div>
+          <div class="sidebar-items">
+            <div v-for="g in groups" :key="g.label" class="nav-group">
+              <div class="nav-group-label">{{ g.label }}</div>
+              <router-link
+                v-for="item in g.items"
+                :key="item.path"
+                :to="item.path"
+                class="side-link"
+                :class="{ active: item.path === '/' ? route.path === '/' : route.path.startsWith(item.path) }"
+                @click="detail.close()"
+              >
+                <Icon :name="item.icon" :size="20" /><span>{{ item.label }}</span>
+              </router-link>
+            </div>
+          </div>
+        </nav>
       </div>
 
       <div
@@ -547,7 +567,41 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--color-bg-secondary) 94%, transparent);
   border-right: 1px solid var(--color-border-subtle);
 }
-.sidebar-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-direction: column; gap: 28px; padding: 20px 12px; }
+.sidebar-scroll-host { position: relative; flex: 1; min-height: 0; }
+.sidebar-scroll { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 12px; }
+.sidebar-scroll-host .sidebar-scroll:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: -2px; }
+.sidebar-items { display: flex; flex-direction: column; gap: 28px; padding: 20px 12px; }
+.sidebar-scroll-host .sidebar-bar {
+  --os-size: 12px;
+  --os-padding-perpendicular: 2px;
+  --os-padding-axis: 6px;
+  --os-track-border-radius: 8px;
+  --os-track-bg-hover: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  --os-track-bg-active: var(--os-track-bg-hover);
+  --os-handle-border-radius: 8px;
+  --os-handle-bg: color-mix(in srgb, var(--color-text-primary) 47%, transparent);
+  --os-handle-bg-hover: var(--color-text-secondary);
+  --os-handle-bg-active: var(--color-text-primary);
+  --os-handle-perpendicular-size: 4px;
+  --os-handle-perpendicular-size-hover: 8px;
+  --os-handle-perpendicular-size-active: 8px;
+}
+.sidebar-scroll-host .os-scrollbar-vertical.os-scrollbar-visible { animation: sidebar-scroll-hint 1.6s ease-out; }
+.sidebar-scroll-host:has(:focus-visible) .os-scrollbar-visible { opacity: 1; visibility: visible; }
+@keyframes sidebar-scroll-hint {
+  0%, 72% { opacity: 1; visibility: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-scroll-host .os-scrollbar-vertical.os-scrollbar-visible,
+  .sidebar-scroll-host .os-scrollbar-handle { animation: none; transition: none; }
+}
+@media (forced-colors: active) {
+  .sidebar-scroll-host .sidebar-bar {
+    --os-handle-bg: ButtonText;
+    --os-handle-bg-hover: Highlight;
+    --os-handle-bg-active: Highlight;
+  }
+}
 .nav-group { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .nav-group-label { color: var(--color-text-muted); font-size: 12px; font-weight: 600; padding: 0 14px 6px; }
 .side-link { position: relative; display: flex; align-items: center; gap: 14px; min-height: 40px; padding: 8px 14px; box-sizing: border-box; border-radius: 4px; color: var(--color-text-secondary); font-size: 14px; text-decoration: none; transition: background var(--fluent-fast) var(--fluent-ease), color var(--fluent-fast) var(--fluent-ease); }

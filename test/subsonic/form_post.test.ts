@@ -89,6 +89,9 @@ function buildDb() {
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, image_r2_key TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
     CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_name TEXT, year INTEGER, genre TEXT, cover_r2_key TEXT, song_count INTEGER DEFAULT 0, duration INTEGER DEFAULT 0, size INTEGER DEFAULT 0, compilation INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
     CREATE TABLE song_masters (id TEXT PRIMARY KEY, album_id TEXT NOT NULL, artist_id TEXT NOT NULL, album_artist_id TEXT, title TEXT NOT NULL, sort_title TEXT, track INTEGER, disc INTEGER, duration INTEGER, genre TEXT, compilation INTEGER DEFAULT 0, participants TEXT, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0);
+    CREATE TABLE storage_entries (
+      id TEXT PRIMARY KEY, source_id TEXT NOT NULL, instance_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL
+    );
     CREATE TABLE song_instances (
       id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT NOT NULL,
       storage_uri TEXT NOT NULL, suffix TEXT NOT NULL, content_type TEXT,

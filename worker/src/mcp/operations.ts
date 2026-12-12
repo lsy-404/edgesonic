@@ -22,8 +22,7 @@ const routes: Record<string, string> = {
   "POST /storage/files/moveFolder": "mcp:write",
   "POST /storage/files/mkdir": "mcp:write",
   "POST /storage/files/copy": "mcp:write",
-  "POST /storage/files/delete": "mcp:delete",
-  "POST /storage/files/deleteFolder": "mcp:delete",
+  "POST /storage/files/trash": "mcp:delete",
 };
 
 export function isMcpOperationAllowed(method: string, pathname: string, scopes: readonly string[]): boolean {

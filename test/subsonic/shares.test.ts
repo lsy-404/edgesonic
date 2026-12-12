@@ -109,12 +109,15 @@ function setupSchema(sqlite: DatabaseSync): void {
       level INTEGER DEFAULT 1
     );
     CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT);
-    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT);
+    CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT, year INTEGER);
     CREATE TABLE song_artists (
       song_id TEXT NOT NULL,
       artist_id TEXT NOT NULL,
       position INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (song_id, artist_id)
+    );
+    CREATE TABLE storage_entries (
+      id TEXT PRIMARY KEY, source_id TEXT NOT NULL, instance_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL
     );
     CREATE TABLE song_instances (
       id TEXT PRIMARY KEY,
