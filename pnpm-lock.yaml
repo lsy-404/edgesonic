@@ -703,7 +703,7 @@ packages:
     resolution: {integrity: sha512-Nm4s/jB+4FpFsPhWGEC4h7rzksesmtnMXomo6rCMcg/b8zLQuOziRgkCS1fxDCXOlJB/6Q8oABOZ/OP6RIPj9A==}
 
   '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz':
-    resolution: {tarball: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz}
+    resolution: {integrity: sha512-4BCRy0P0eL/O87HteU2vMiAFdl6nSkNMpW09V/WqAEJZx+IWrUw0/kjXAmTELdSrHFXHxa+GGo9pxpsczCnlEA==, tarball: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz}
     version: 0.3.6
     peerDependencies:
       vue: ^3.5.0
