@@ -21,8 +21,8 @@ importers:
         specifier: 11.4.10
         version: 11.4.10
       '@lsypkg/fluent':
-        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz
-        version: '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz(vue@3.5.42(typescript@6.0.3))'
+        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz
+        version: '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz(vue@3.5.42(typescript@6.0.3))'
       '@vitejs/plugin-vue':
         specifier: 6.0.8
         version: 6.0.8(vite@8.2.2(@types/node@26.6.5)(esbuild@0.28.1)(tsx@4.23.13)(yaml@2.9.1))(vue@3.5.42(typescript@6.0.3))
@@ -66,8 +66,8 @@ importers:
   installer:
     dependencies:
       '@lsypkg/fluent':
-        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz
-        version: '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz(vue@3.5.42(typescript@6.0.3))'
+        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz
+        version: '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz(vue@3.5.42(typescript@6.0.3))'
       '@vitejs/plugin-vue':
         specifier: ^6.0.7
         version: 6.0.8(vite@8.2.2(@types/node@26.6.5)(esbuild@0.28.1)(tsx@4.23.13)(yaml@2.9.1))(vue@3.5.42(typescript@6.0.3))
@@ -124,8 +124,8 @@ importers:
         specifier: ^1.41.0
         version: 1.41.0(vue@3.5.42(typescript@6.0.3))
       '@platform-kit/fluent':
-        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz
-        version: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz(vue@3.5.42(typescript@6.0.3))
+        specifier: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz
+        version: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz(vue@3.5.42(typescript@6.0.3))
       '@tanstack/vue-virtual':
         specifier: ^3.13.60
         version: 3.13.60(vue@3.5.42(typescript@6.0.3))
@@ -702,9 +702,9 @@ packages:
   '@oxc-project/types@0.148.0':
     resolution: {integrity: sha512-Nm4s/jB+4FpFsPhWGEC4h7rzksesmtnMXomo6rCMcg/b8zLQuOziRgkCS1fxDCXOlJB/6Q8oABOZ/OP6RIPj9A==}
 
-  '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz':
-    resolution: {integrity: sha512-+N2aFf73F0wzAbKghXfzXKtawHxDTUEc0vElBJAh1M47UbSQJYDRLcMxqO1E8pL5jh5UjU4M1Z4lur8bWhrHwQ==, tarball: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz}
-    version: 0.3.2
+  '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz':
+    resolution: {tarball: https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz}
+    version: 0.3.6
     peerDependencies:
       vue: ^3.5.0
 
@@ -2291,7 +2291,7 @@ snapshots:
 
   '@oxc-project/types@0.148.0': {}
 
-  '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.2/platform-kit-fluent-0.3.2.tgz(vue@3.5.42(typescript@6.0.3))':
+  '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz(vue@3.5.42(typescript@6.0.3))':
     dependencies:
       vue: 3.5.42(typescript@6.0.3)
 
