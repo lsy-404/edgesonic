@@ -67,14 +67,13 @@ interface SourceRow {
 export async function getSourceCredentials(
   db: D1Database,
   scheme: "webdav" | "subsonic",
-  // env kept for call-site compat; encryption removed (rolled back)
-  _env?: unknown,
+  sourceId: string,
 ): Promise<{ username: string; password: string; baseUrl: string } | null> {
   const source = await db
     .prepare(
-      "SELECT base_url, username, password, root_path FROM storage_sources WHERE type = ? AND enabled = 1 LIMIT 1",
+      "SELECT base_url, username, password, root_path FROM storage_sources WHERE id = ? AND type = ? AND enabled = 1",
     )
-    .bind(scheme)
+    .bind(sourceId, scheme)
     .first<SourceRow>();
 
   if (!source) return null;

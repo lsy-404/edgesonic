@@ -44,8 +44,8 @@ export function createWebDAVAdapter(
       body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array,
       contentType?: string,
     ): Promise<void> {
-      const { path } = parseStorageUri(uri);
-      const creds = await getSourceCredentials(db, "webdav");
+      const { path, sourceId } = parseStorageUri(uri);
+      const creds = await getSourceCredentials(db, "webdav", sourceId);
       if (!creds) throw new Error("WebDAV source not configured or disabled");
       const encodedPath = path.split("/").map(encodeURIComponent).join("/");
       const fullUrl = `${creds.baseUrl.replace(/\/$/, "")}/${encodedPath}`;
@@ -63,8 +63,8 @@ export function createWebDAVAdapter(
     },
 
     async stream(uri: string, range?: string): Promise<StreamResult> {
-      const { path } = parseStorageUri(uri);
-      const creds = await getSourceCredentials(db, "webdav");
+      const { path, sourceId } = parseStorageUri(uri);
+      const creds = await getSourceCredentials(db, "webdav", sourceId);
       if (!creds) {
         return { body: null, statusCode: 401, contentLength: null, contentType: "text/plain", acceptRanges: false };
       }

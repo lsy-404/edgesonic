@@ -1826,6 +1826,7 @@
     "passwordKeep": "留空则保持不变",
     "rootPath": "根路径",
     "rootPathHint": "可选 — 扫描起始子目录，如 /music",
+    "webdavColdStorageHint": "OneDrive、Google Drive 等网盘：先挂到 OpenList，再填它的 /dav 地址，作为冷存储。",
     "enabled": "启用",
     "save": "保存存储源",
     "update": "保存修改",

@@ -37,8 +37,8 @@ export function createSubsonicAdapter(
     },
 
     async stream(uri: string, range?: string): Promise<StreamResult> {
-      const { path } = parseStorageUri(uri);
-      const creds = await getSourceCredentials(db, "subsonic");
+      const { path, sourceId } = parseStorageUri(uri);
+      const creds = await getSourceCredentials(db, "subsonic", sourceId);
       if (!creds) {
         return { body: null, statusCode: 401, contentLength: null, contentType: "text/plain", acceptRanges: false };
       }

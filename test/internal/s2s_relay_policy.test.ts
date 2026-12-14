@@ -98,7 +98,7 @@ async function main() {
 
     try {
       const adapter = createSubsonicAdapter(makeD1(db), { instanceId: "me-uuid", incomingChain: ["origin-uuid", "proxy1-uuid"] });
-      await adapter.stream("subsonic://rest/stream?id=123");
+      await adapter.stream("subsonic://s1/rest/stream?id=123");
     } finally {
       global.fetch = realFetch;
     }

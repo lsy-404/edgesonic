@@ -42,6 +42,7 @@ EdgeSonic 同时承担两个角色：
 ## 功能特性
 
 - **多种存储后端** —— Cloudflare R2（主存储）、WebDAV、S3 兼容（MinIO / AWS / Backblaze B2 / Wasabi）、外部 Subsonic 上游、直链 URL
+- **网盘冷存储** —— 把 OneDrive、Google Drive 等网盘挂到 [OpenList](https://github.com/OpenListTeam/OpenList)，再作为 WebDAV 源接入；不常听的曲目放在网盘，减少 R2 用量。见 [`OPENLIST_COLD_STORAGE.md`](docs/OPENLIST_COLD_STORAGE.md)
 - **R2 预签名直连流式播放** —— 可选的 SigV4 302 重定向，让浏览器直接从 R2 拉取对象，绕开 Worker 带宽限制
 - **浏览器工作池** —— 通过 Web Worker 分布式解析元数据与转码；并发数可调，播放期间自动暂停
 - **服务端转码** —— Sandbox DO 容器（ffmpeg），支持按需或预生成策略；浏览器工作池引擎可实现零后端 CPU 转码
@@ -171,6 +172,7 @@ wrangler d1 execute edgesonic-db --remote --command \
 |-----|--------|
 | [`DEPLOY_BY_AGENT.md`](docs/DEPLOY_BY_AGENT.md) | 面向 AI agent 的自包含部署手册——用预编译 release 包，无需本地构建 |
 | [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Monorepo 目录结构、存储后端模型、如何添加 S3 兼容存储源 |
+| [`OPENLIST_COLD_STORAGE.md`](docs/OPENLIST_COLD_STORAGE.md) | 通过 OpenList 把 OneDrive、Google Drive 等网盘作为冷存储 |
 | [`DEVELOPMENT.md`](docs/DEVELOPMENT.md) | 开发服务器、类型检查、运行测试、应用数据库 Schema |
 | [`worker/SECRETS.md`](worker/SECRETS.md) | Worker Secrets 与可选 R2 预签名播放 |
 | [`worker/CF_CRON.md`](worker/CF_CRON.md) | 运行时管理的 Cron 计划 |

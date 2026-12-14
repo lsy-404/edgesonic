@@ -1843,6 +1843,7 @@
     "passwordKeep": "Leave blank to keep unchanged",
     "rootPath": "Root Path",
     "rootPathHint": "Optional — scan starts from this subdirectory, e.g. /music",
+    "webdavColdStorageHint": "OneDrive, Google Drive and other drives: mount them in OpenList and enter its /dav URL to use them as cold storage.",
     "enabled": "Enabled",
     "save": "SAVE SOURCE",
     "update": "SAVE CHANGES",

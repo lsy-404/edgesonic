@@ -591,6 +591,7 @@ onUnmounted(() => {
         <div class="form-group">
           <label class="form-label">{{ t("sources.baseUrl") }}</label>
           <input v-model="form.base_url" maxlength="512" class="form-input" :placeholder="form.type === 's3' ? t('sources.s3EndpointPlaceholder') : 'https://...'" />
+          <span v-if="form.type === 'webdav'" class="field-hint">{{ t("sources.webdavColdStorageHint") }}</span>
         </div>
         <div class="form-group"><label class="form-label">{{ t("sources.username") }}</label><input v-model="form.username" maxlength="64" class="form-input" /></div>
         <div class="form-group"><label class="form-label">{{ t("sources.password") }}</label><input v-model="form.password" type="password" maxlength="256" class="form-input" /></div>

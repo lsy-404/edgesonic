@@ -43,6 +43,7 @@ EdgeSonic serves two roles simultaneously:
 ## Features
 
 - **Multiple storage backends** — Cloudflare R2 (primary), WebDAV, S3-compatible (MinIO / AWS / Backblaze B2 / Wasabi), external Subsonic upstream, direct URL
+- **Cloud drives as cold storage** — mount OneDrive, Google Drive and other drives in [OpenList](https://github.com/OpenListTeam/OpenList) and add it as a WebDAV source; see [`OPENLIST_COLD_STORAGE.md`](docs/OPENLIST_COLD_STORAGE.md)
 - **R2 presigned direct streaming** — optional SigV4 302 redirect so browsers fetch R2 objects directly, bypassing Worker bandwidth limits
 - **Browser worker pool** — distributed metadata parsing and transcoding via Web Workers; concurrency is tunable and pauses automatically during playback
 - **Server-side transcoding** — Sandbox DO container (ffmpeg) with on-demand or pre-bake strategy; browser pool engine for zero-backend-CPU transcoding
@@ -177,6 +178,7 @@ The technical reference lives under [`docs/`](docs/):
 |-----|--------|
 | [`DEPLOY_BY_AGENT.md`](docs/DEPLOY_BY_AGENT.md) | Self-contained deploy runbook for AI coding agents — precompiled release package, no local build |
 | [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Monorepo layout, storage backend model, adding an S3-compatible source |
+| [`OPENLIST_COLD_STORAGE.md`](docs/OPENLIST_COLD_STORAGE.md) | OneDrive, Google Drive and other cloud drives as cold storage through OpenList |
 | [`DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Dev servers, type-checking, running tests, applying the DB schema |
 | [`worker/SECRETS.md`](worker/SECRETS.md) | Worker secrets and optional R2 presigned streaming |
 | [`worker/CF_CRON.md`](worker/CF_CRON.md) | Runtime-managed cron schedules |

@@ -52,6 +52,8 @@ Source `mode` controls library behaviour:
 - `library` (default) — scanned files are added to the music library
 - `sync_only` — files are discovered and synced but not added to the library (useful for backup copies)
 
+Cloud drives (OneDrive, Google Drive and others) connect as WebDAV sources through OpenList; see [OPENLIST_COLD_STORAGE.md](OPENLIST_COLD_STORAGE.md).
+
 ## Adding an S3-compatible storage source
 
 1. Go to **Settings → Storage Sources → Add Source**

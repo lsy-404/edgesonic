@@ -373,7 +373,7 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
       await env.MUSIC_BUCKET.delete(target.key);
       storageDeleted = true;
     } else if (target?.kind === "webdav") {
-      const creds = await getSourceCredentials(db, "webdav", env);
+      const creds = await getSourceCredentials(db, "webdav", target.sourceId);
       if (!creds) throw new Error("WebDAV source is not configured");
       const encodedPath = target.path.split("/").map(encodeURIComponent).join("/");
       const response = await fetch(`${creds.baseUrl.replace(/\/$/, "")}/${encodedPath}`, {
@@ -420,7 +420,7 @@ export async function retireInstance(env: Env, instanceId: string): Promise<Reti
 
 type StorageTarget =
   | { kind: "r2"; key: string; objectId: string | null }
-  | { kind: "webdav"; path: string };
+  | { kind: "webdav"; sourceId: string; path: string };
 
 // Resolves the bytes behind an instance only when this instance is their last
 // reference; shared objects and external mounts yield null (catalog-only).
@@ -454,7 +454,7 @@ async function storageTarget(db: D1Database, instance: RetirableInstance): Promi
   if (instance.storage_uri.startsWith("webdav://")) {
     const rest = instance.storage_uri.slice("webdav://".length);
     const slash = rest.indexOf("/");
-    return slash >= 0 ? { kind: "webdav", path: rest.slice(slash + 1) } : null;
+    return slash >= 0 ? { kind: "webdav", sourceId: rest.slice(0, slash), path: rest.slice(slash + 1) } : null;
   }
   return null;
 }
