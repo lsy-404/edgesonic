@@ -1030,8 +1030,8 @@ async function saveLrcBackfillInterval() {
 }
 
 function hydrateScanFromFeatures() {
-  const hours = parseInt(findFeatureString("scan_interval_hours", "1"), 10);
-  scanIntervalHours.value = Number.isFinite(hours) && hours >= 0 ? hours : 1;
+  const hours = parseInt(findFeatureString("scan_interval_hours", "24"), 10);
+  scanIntervalHours.value = Number.isFinite(hours) && hours >= 0 ? hours : 24;
   scanEtagCheck.value = findFeatureString("scan_etag_check", "1") !== "0";
   const strat = findFeatureString("scan_rescan_strategy", "auto");
   scanRescanStrategy.value = (["auto", "worker", "browser"].includes(strat)

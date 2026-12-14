@@ -31,7 +31,7 @@ interface SourceRow {
 const LAST_RUN_KEY = "cron:last_scan_ts";
 
 async function enqueueScheduledScans(env: Env, ctx: ExecutionContext): Promise<void> {
-  const raw = await getFeatureString(env, "scan_interval_hours", "1");
+  const raw = await getFeatureString(env, "scan_interval_hours", "24");
   const hours = Math.max(0, Math.floor(Number(raw) || 0));
   if (hours === 0) return;
 
