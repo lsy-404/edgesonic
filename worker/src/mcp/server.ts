@@ -13,6 +13,7 @@ import { createDownload, receiveDownload } from "./download";
 import { listDuplicateCandidates, listMissingMetadata } from "./libraryChecks";
 import { registerAdminTools, type AppRoute } from "./admin";
 import { attachSkills } from "./skills";
+import { registerPersonalTools } from "./personal";
 
 const profileId = z.enum(DEFAULT_PROFILES.map(p => p.id));
 const page = z.object({ limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().nonnegative().default(0) }).strict();
@@ -102,6 +103,7 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
       return api("POST", "/storage/files/trash", { path: entry.path, entryId: entry.id });
     }, false, true);
   }
+  registerPersonalTools(tool, api);
   registerAdminTools(tool, api, routes, dispatch, origin, env, ctx, principal);
   await attachSkills(server, principal.scopes.includes("mcp:admin"));
   return server;

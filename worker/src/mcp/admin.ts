@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { z } from "zod";
-import { dispatchOperation, isMcpAdminPath, isStructuredResponse, McpOperationError, operationResponse, type AppDispatch } from "./operations";
+import { dispatchOperation, isMcpOperationAllowed, isStructuredResponse, McpOperationError, operationResponse, type AppDispatch } from "./operations";
 import type { McpPrincipal } from "./context";
 
 export type AppRoute = { method: string; path: string };
@@ -13,12 +13,13 @@ const TEXT_LIMIT = 64 * 1024;
 const username = z.string().trim().min(1).max(200);
 const queryValue = z.union([z.string().max(2000), z.number(), z.boolean()]);
 
-export function adminEndpoints(routes: readonly AppRoute[]): AppRoute[] {
+export function reachableEndpoints(routes: readonly AppRoute[], scopes: readonly string[]): AppRoute[] {
   const seen = new Set<string>();
   const endpoints: AppRoute[] = [];
   for (const route of routes) {
     const method = route.method.toUpperCase();
-    if (!(METHODS as readonly string[]).includes(method) || route.path.includes("*") || !isMcpAdminPath(route.path)) continue;
+    if (!(METHODS as readonly string[]).includes(method) || route.path.includes("*") || route.path.endsWith(".view")) continue;
+    if (!isMcpOperationAllowed(method, route.path, scopes)) continue;
     const key = `${method} ${route.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -44,16 +45,16 @@ export function registerAdminTools(
   tool: ToolRegistrar, api: Api, routes: () => readonly AppRoute[],
   dispatch: AppDispatch, origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal,
 ) {
-  tool("list_api_endpoints", "mcp:admin", [], "List the server endpoints call_api can reach, as method and path. Replace :name segments with a value. Each endpoint still checks the account's own permissions.", z.object({ prefix: z.string().max(200).optional() }).strict(), async a => {
-    const endpoints = adminEndpoints(routes()).filter(e => !a.prefix || e.path.startsWith(a.prefix));
+  tool("list_api_endpoints", "mcp:read", [], "List the server endpoints call_api can reach with this grant, as method and path. Subsonic reads need mcp:read, personal changes (stars, ratings, playlists, play queue, bookmarks, shares, listening history) need mcp:write, and other management endpoints need mcp:admin. Replace :name segments with a value. Each endpoint still checks the account's own permissions.", z.object({ prefix: z.string().max(200).optional() }).strict(), async a => {
+    const endpoints = reachableEndpoints(routes(), principal.scopes).filter(e => !a.prefix || e.path.startsWith(a.prefix));
     return { endpoints, total: endpoints.length };
   }, true);
-  tool("call_api", "mcp:admin", [], "Call a management or Subsonic endpoint listed by list_api_endpoints. Query parameters go in query; for methods other than GET, body is sent as JSON. Sign-in, credential, OAuth grant and stored-secret endpoints are not reachable. Returns the HTTP status and the parsed response.", z.object({
+  tool("call_api", "mcp:read", [], "Call an endpoint listed by list_api_endpoints. Query parameters go in query (Subsonic endpoints take them as GET query, arrays as repeated keys); for methods other than GET, body is sent as JSON. Sign-in, credential, OAuth grant and stored-secret endpoints are not reachable. Returns the HTTP status and the parsed response.", z.object({
     method: z.enum(METHODS), path: z.string().min(1).max(2000).regex(/^\/[^?#]*$/),
-    query: z.record(z.string().max(200), queryValue).optional(), body: z.unknown().optional(),
+    query: z.record(z.string().max(200), z.union([queryValue, z.array(queryValue).max(500)])).optional(), body: z.unknown().optional(),
   }).strict(), async a => {
     if (a.method === "GET" && a.body !== undefined) throw new McpOperationError("GET does not take a body");
-    const params = new URLSearchParams(Object.entries(a.query ?? {}).map(([key, value]): [string, string] => [key, String(value)]));
+    const params = new URLSearchParams(Object.entries(a.query ?? {}).flatMap(([key, value]) => (Array.isArray(value) ? value : [value]).map((item): [string, string] => [key, String(item)])));
     const target = params.size ? `${a.path}?${params}` : a.path;
     const body = a.method === "GET" ? undefined : a.body ?? {};
     return endpointResult(await dispatchOperation(dispatch, origin, env, ctx, principal, a.method, target, body));

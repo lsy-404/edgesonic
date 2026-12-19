@@ -30,14 +30,58 @@ const adminPrefixes = ["/edgesonic/", "/storage/", "/tag/", "/rest/"];
 // Sign-in, credential, OAuth grant and stored-secret routes would let a token mint or read other credentials.
 const adminExcluded = ["/edgesonic/auth/", "/edgesonic/mcp/", "/edgesonic/users/updateSelf", "/edgesonic/features/secrets/"];
 
-export function isMcpAdminPath(pathname: string): boolean {
+function isMcpAdminPath(pathname: string): boolean {
   return adminPrefixes.some(prefix => pathname.startsWith(prefix))
     && !adminExcluded.some(prefix => pathname.startsWith(prefix))
     && !pathname.split("/").some(part => part === "." || part === "..");
 }
 
+const subsonicRead = [
+  "ping", "getLicense", "getOpenSubsonicExtensions", "getMusicFolders", "getIndexes", "getMusicDirectory", "getGenres",
+  "getArtists", "getArtist", "getAlbum", "getSong", "getVideos", "getVideoInfo", "getArtistInfo", "getArtistInfo2",
+  "getAlbumInfo", "getAlbumInfo2", "getSimilarSongs", "getSimilarSongs2", "getTopSongs", "getAlbumList", "getAlbumList2",
+  "getRandomSongs", "getSongsByGenre", "getNowPlaying", "getStarred", "getStarred2", "search", "search2", "search3",
+  "getPlaylists", "getPlaylist", "getPlayQueue", "getLyrics", "getLyricsBySongId", "getBookmarks", "getShares",
+  "getPodcasts", "getNewestPodcasts", "getPodcastEpisode", "getInternetRadioStations", "getUser", "getScanStatus",
+];
+const subsonicWrite = [
+  "star", "unstar", "setRating", "scrobble", "createPlaylist", "updatePlaylist", "deletePlaylist", "savePlayQueue",
+  "createBookmark", "deleteBookmark", "createShare", "updateShare", "deleteShare",
+];
+// Personal library features; each route still applies the account's own permissions.
+const userRoutes: Array<[method: string, path: string, scope: string]> = [
+  ...subsonicRead.map((name): [string, string, string] => ["GET", `/rest/${name}`, "mcp:read"]),
+  ...subsonicWrite.map((name): [string, string, string] => ["GET", `/rest/${name}`, "mcp:write"]),
+  ["GET", "/edgesonic/listening-history", "mcp:read"],
+  ["GET", "/edgesonic/smart-playlists", "mcp:read"],
+  ["POST", "/edgesonic/smart-playlists/preview", "mcp:read"],
+  ["GET", "/edgesonic/messages", "mcp:read"],
+  ["GET", "/edgesonic/stats/library", "mcp:read"],
+  ["GET", "/edgesonic/album-display-groups", "mcp:read"],
+  ["GET", "/edgesonic/album-display-groups/:id", "mcp:read"],
+  ["GET", "/edgesonic/videos", "mcp:read"],
+  ["GET", "/edgesonic/videos/links", "mcp:read"],
+  ["GET", "/edgesonic/activation/me", "mcp:read"],
+  ["GET", "/edgesonic/version", "mcp:read"],
+  ["POST", "/edgesonic/listening-history/settings", "mcp:write"],
+  ["POST", "/edgesonic/listening-history/clear", "mcp:write"],
+  ["POST", "/edgesonic/smart-playlists", "mcp:write"],
+  ["POST", "/edgesonic/smart-playlists/delete", "mcp:write"],
+  ["POST", "/edgesonic/messages/read", "mcp:write"],
+  ["POST", "/edgesonic/messages/dismiss", "mcp:write"],
+];
+const userRoutePatterns = userRoutes.map(([method, path, scope]) => ({
+  method, scope, pattern: new RegExp(`^${path.replace(/:[A-Za-z]+/g, "[^/]+")}$`),
+}));
+
+function userRouteScope(method: string, pathname: string): string | undefined {
+  const path = pathname.startsWith("/rest/") ? pathname.replace(/\.view$/, "") : pathname;
+  return userRoutePatterns.find(route => route.method === method && route.pattern.test(path))?.scope;
+}
+
 export function isMcpOperationAllowed(method: string, pathname: string, scopes: readonly string[]): boolean {
-  const scope = routes[`${method.toUpperCase()} ${pathname}`];
+  const upper = method.toUpperCase();
+  const scope = routes[`${upper} ${pathname}`] ?? userRouteScope(upper, pathname);
   if (scope && scopes.includes(scope)) return true;
   return scopes.includes("mcp:admin") && isMcpAdminPath(pathname);
 }

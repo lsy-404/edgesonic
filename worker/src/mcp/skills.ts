@@ -31,6 +31,11 @@ Tools appear only when the grant includes the matching scope and the account has
 - \`move_file\`, \`copy_file\`, \`move_folder\` and \`create_folder\` work on logical R2 paths and refuse conflicts.
 - \`delete_file\` and \`delete_folder\` move items to the trash and need the separately granted \`mcp:delete\`.
 
+## Listening and collections
+- Browse with \`get_artist\`, \`list_albums\`, \`list_genres\`, \`get_lyrics\` and \`get_similar_songs\`; \`get_starred\`, \`list_playlists\`, \`get_playlist\` and \`get_listening_history\` read your own collection.
+- With \`mcp:write\`: \`star_items\`, \`set_rating\`, \`create_playlist\`, \`update_playlist\` and \`remove_playlist\`. Read the playlist first and remove songs by zero-based index.
+- \`list_api_endpoints\` shows every other endpoint this grant reaches (Subsonic reads, play queue, bookmarks, shares, smart playlists); call them with \`call_api\`, passing repeated Subsonic parameters as arrays.
+
 ## Report
 Summarize what was imported, changed, failed to write back, and what still needs a human decision.
 `;
