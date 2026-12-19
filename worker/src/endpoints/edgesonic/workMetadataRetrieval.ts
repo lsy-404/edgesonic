@@ -27,6 +27,9 @@ const RETRIEVAL_AUTO_INTERVAL_SECONDS = 60;
 const RETRIEVAL_AUTO_QUEUE_CAP = 40;
 const RETRIEVAL_AUTO_ENQUEUE_CAP = 20;
 const RETRIEVAL_SCAN_LIMIT = 100;
+const RETRIEVAL_AUTO_IDLE_SECONDS = 60 * 60;
+const RETRIEVAL_IDLE_UNTIL_KEY = 'metadata_auto_retrieval_idle_until';
+const RETRIEVAL_PASS_ENQUEUED_KEY = 'metadata_auto_retrieval_pass_enqueued';
 
 interface RetrievalSnapshot {
   title: string; artist: string; album: string; albumArtist: string | null;
@@ -174,6 +177,7 @@ async function dispatchRetrievalBatch(env: Env, after: string | null, limit: num
        ORDER BY si2.created_at, si2.id LIMIT 1
      )
      WHERE sm.id > ? AND ${metadataIncompleteSql()}
+       ${manualForce ? "" : "AND NOT EXISTS (SELECT 1 FROM work_queue q WHERE q.id = 'wt-scrape-retrieve:' || sm.id)"}
      ORDER BY sm.id LIMIT ?`,
   ).bind(after ?? "", limit).all<{
     master_id: string; title: string; artist_id: string; album_id: string; album_artist_id: string | null;
@@ -265,6 +269,11 @@ metadataRetrievalRoutes.post("/work/scrape/auto", permissionMiddleware("dispatch
 export async function maybeRunAutomaticMetadataRetrieval(env: Env): Promise<void> {
   if (!(await getFeature(env, "metadata_auto_retrieval")) || !(await getFeature(env, "scrape_enabled"))) return;
   const now = Math.floor(Date.now() / 1000);
+  const sweep = Object.fromEntries((await env.DB.prepare(
+    "SELECT key, value FROM feature_strings WHERE key IN (?, ?)",
+  ).bind(RETRIEVAL_IDLE_UNTIL_KEY, RETRIEVAL_PASS_ENQUEUED_KEY).all<{ key: string; value: string }>()).results
+    .map((row) => [row.key, Number(row.value) || 0]));
+  if (now < (sweep[RETRIEVAL_IDLE_UNTIL_KEY] ?? 0)) return;
   const lease = await env.DB.prepare(
     `INSERT INTO feature_strings (key, value, description, updated_at)
      VALUES ('metadata_auto_retrieval_last_run', ?, 'Automatic retrieval cadence gate', ?)
@@ -282,6 +291,15 @@ export async function maybeRunAutomaticMetadataRetrieval(env: Env): Promise<void
   const result = await dispatchRetrievalBatch(env, cursor || null, RETRIEVAL_SCAN_LIMIT, available);
   if (!result.ok) return;
   const next = result.nextCursor ?? "";
+  const passEnqueued = (sweep[RETRIEVAL_PASS_ENQUEUED_KEY] ?? 0) + result.enqueued;
+  const sweepDone = next === "";
+  const settings = sweepDone
+    ? [[RETRIEVAL_PASS_ENQUEUED_KEY, 0], ...(passEnqueued === 0 ? [[RETRIEVAL_IDLE_UNTIL_KEY, now + RETRIEVAL_AUTO_IDLE_SECONDS]] : [])]
+    : [[RETRIEVAL_PASS_ENQUEUED_KEY, passEnqueued]];
+  await env.DB.batch(settings.map(([key, value]) => env.DB.prepare(
+    `INSERT INTO feature_strings (key, value, description, updated_at) VALUES (?, ?, 'Automatic retrieval sweep state', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).bind(key, String(value), now)));
   await env.DB.prepare(
     `INSERT INTO feature_strings (key, value, description, updated_at) VALUES ('metadata_auto_retrieval_cursor', ?, 'Automatic retrieval pagination cursor', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,

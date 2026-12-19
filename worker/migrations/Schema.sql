@@ -549,6 +549,8 @@ CREATE INDEX IF NOT EXISTS idx_instances_expires ON song_instances(expires_at) W
 CREATE INDEX IF NOT EXISTS idx_instances_cached_lru ON song_instances(parent_instance_id, last_accessed_at) WHERE source_type = 'cached' AND missing = 0;
 CREATE INDEX IF NOT EXISTS idx_si_pending_scan
   ON song_instances (source_id, tag_scanned) WHERE tag_scanned = 0;
+CREATE INDEX IF NOT EXISTS idx_si_upload_recovery
+  ON song_instances(created_at) WHERE tag_scanned = 0 AND missing = 0 AND source_type = 'original';
 
 -- ============================================================================
 -- 10a. Stable R2 objects and logical storage entries

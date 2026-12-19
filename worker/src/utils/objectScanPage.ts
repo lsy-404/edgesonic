@@ -71,11 +71,13 @@ async function findR2Entries(
   if (objects.length === 0) return byKey;
   const keys = JSON.stringify(objects.map((object) => object.key));
   const matches = await db.prepare(
-    `SELECT e.id, e.source_id, e.path, e.object_id, e.instance_id, o.physical_key, o.legacy_key
-       FROM storage_objects o JOIN storage_entries e ON e.object_id = o.id
-      WHERE (o.physical_key IN (SELECT value FROM json_each(?))
-          OR o.legacy_key IN (SELECT value FROM json_each(?)))
-        AND e.kind = 'file' AND e.source_id IN (?, ?)
+    `WITH o AS MATERIALIZED (
+       SELECT id, physical_key, legacy_key FROM storage_objects WHERE physical_key IN (SELECT value FROM json_each(?))
+       UNION
+       SELECT id, physical_key, legacy_key FROM storage_objects WHERE legacy_key IN (SELECT value FROM json_each(?)))
+     SELECT e.id, e.source_id, e.path, e.object_id, e.instance_id, o.physical_key, o.legacy_key
+       FROM o CROSS JOIN storage_entries e ON e.object_id = o.id
+      WHERE e.kind = 'file' AND e.source_id IN (?, ?)
       ORDER BY e.id`,
   ).bind(keys, keys, sourceId, R2_TRASH_SOURCE_ID).all<R2Entry>();
   for (const entry of matches.results) {

@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-export async function ensureListeningHistory(db: D1Database): Promise<void> {
+const listeningHistoryReady = new WeakMap<D1Database, Promise<void>>();
+
+// The schema probe reads every sqlite_master row, so it runs once per isolate.
+export function ensureListeningHistory(db: D1Database): Promise<void> {
+  let ready = listeningHistoryReady.get(db);
+  if (!ready) {
+    ready = applyListeningHistory(db).catch((error) => { listeningHistoryReady.delete(db); throw error; });
+    listeningHistoryReady.set(db, ready);
+  }
+  return ready;
+}
+
+async function applyListeningHistory(db: D1Database): Promise<void> {
   if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_listening_history_song'").first()) return;
   await db.prepare(`CREATE TABLE IF NOT EXISTS listening_history_settings (
     username TEXT PRIMARY KEY REFERENCES users(username) ON DELETE CASCADE,

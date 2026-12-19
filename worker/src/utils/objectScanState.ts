@@ -73,11 +73,23 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_instances_scan_uri ON song_instances(source_id, storage_uri)`,
 ];
 
-async function ensureSchema(db: D1Database): Promise<void> {
+const schemaReady = new WeakMap<D1Database, Promise<void>>();
+
+async function applySchema(db: D1Database): Promise<void> {
   if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_instances_scan_uri'").first()) return;
   const [runs, ...dependentSchema] = SCHEMA;
   await db.prepare(runs).run();
   await db.batch(dependentSchema.map((sql) => db.prepare(sql)));
+}
+
+// The schema probe reads every sqlite_master row, so it runs once per isolate.
+function ensureSchema(db: D1Database): Promise<void> {
+  let ready = schemaReady.get(db);
+  if (!ready) {
+    ready = applySchema(db).catch((error) => { schemaReady.delete(db); throw error; });
+    schemaReady.set(db, ready);
+  }
+  return ready;
 }
 
 function sourceConfig(source: ObjectScanTarget): Array<string | null> {
