@@ -179,7 +179,7 @@ app.onError((err, c) => {
 // scan_interval_hours + cron:last_scan_ts to decide whether to dispatch a new
 // asyncScanSource per enabled source. Independent ctx.waitUntil() calls let
 // either subsystem fail without blocking the other.
-const fetchWithMcp = createMcpAuthHandler((request, env, ctx) => app.fetch(request, env, ctx), libraryMcpDispatcher((request, env, ctx) => app.fetch(request, env, ctx)));
+const fetchWithMcp = createMcpAuthHandler((request, env, ctx) => app.fetch(request, env, ctx), libraryMcpDispatcher((request, env, ctx) => app.fetch(request, env, ctx), () => app.routes));
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {

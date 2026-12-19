@@ -11,6 +11,8 @@ import { readBoundedImage } from "../../../shared/scrape/cover";
 import { DEFAULT_PROFILES } from "../transcode/profiles";
 import { createDownload, receiveDownload } from "./download";
 import { listDuplicateCandidates, listMissingMetadata } from "./libraryChecks";
+import { registerAdminTools, type AppRoute } from "./admin";
+import { attachSkills } from "./skills";
 
 const profileId = z.enum(DEFAULT_PROFILES.map(p => p.id));
 const page = z.object({ limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().nonnegative().default(0) }).strict();
@@ -27,7 +29,7 @@ export const metadataSearchSchema = z.object({ query: z.string().trim().min(1).m
 export const metadataResolveSchema = z.object({ result: z.object({ source: z.enum(["lrc", "netease", "qmusic", "kugou"]), songId: id, title: z.string().max(500), artist: z.string().max(500) }).passthrough() }).strict();
 export const uploadSchema = z.object({ profiles: z.array(profileId).min(1).max(DEFAULT_PROFILES.length).optional(), name: z.string().min(1).max(255), path: z.string().max(2000).optional(), source: z.enum(["r2", "webdav"]).optional(), conflict: z.enum(["error", "overwrite", "rename"]).optional(), size: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), contentType: z.string().max(150).optional() }).strict();
 
-export async function createLibraryMcpServer(origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal, dispatch: AppDispatch) {
+export async function createLibraryMcpServer(origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal, dispatch: AppDispatch, routes: () => readonly AppRoute[] = () => []) {
   const server = new McpServer({ name: "edgesonic", version: "1.0.0" });
   const permissions = await getEffectivePermissions(env, principal.user);
   const api = (method: string, url: string, body?: unknown) => invokeOperation(dispatch, origin, env, ctx, principal, method, url, body);
@@ -100,10 +102,12 @@ export async function createLibraryMcpServer(origin: string, env: Env, ctx: Exec
       return api("POST", "/storage/files/trash", { path: entry.path, entryId: entry.id });
     }, false, true);
   }
+  registerAdminTools(tool, api, routes, dispatch, origin, env, ctx, principal);
+  await attachSkills(server, principal.scopes.includes("mcp:admin"));
   return server;
 }
 
-export function libraryMcpDispatcher(dispatch: AppDispatch) {
+export function libraryMcpDispatcher(dispatch: AppDispatch, routes: () => readonly AppRoute[] = () => []) {
   return async (request: Request, env: Env, ctx: ExecutionContext, principal: McpPrincipal): Promise<Response> => {
     const url = new URL(request.url);
     if (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) return new Response("Origin not allowed", { status: 403 });
@@ -143,7 +147,7 @@ export function libraryMcpDispatcher(dispatch: AppDispatch) {
         return Response.json(result, { headers: { "Cache-Control": "no-store" } });
       }
       if (url.pathname !== "/mcp") return new Response("Not found", { status: 404 });
-      const handler = createMcpHandler(() => createLibraryMcpServer(url.origin, env, ctx, principal, dispatch), { maxRequestBodySize: 1024 * 1024 });
+      const handler = createMcpHandler(() => createLibraryMcpServer(url.origin, env, ctx, principal, dispatch, routes), { maxRequestBodySize: 1024 * 1024 });
       return await handler.fetch(request);
     } catch (error) {
       return Response.json({ ok: false, error: error instanceof Error ? error.message : "Operation failed" }, { status: error instanceof McpOperationError ? error.status : 400, headers: { "Cache-Control": "no-store" } });

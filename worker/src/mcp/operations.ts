@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { McpPrincipal } from "./context";
 import { withMcpPrincipal } from "./context";
+import { xmlToJson } from "../middleware/format";
 
 export type AppDispatch = (request: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
 
@@ -25,21 +26,39 @@ const routes: Record<string, string> = {
   "POST /storage/files/trash": "mcp:delete",
 };
 
+const adminPrefixes = ["/edgesonic/", "/storage/", "/tag/", "/rest/"];
+// Sign-in, credential, OAuth grant and stored-secret routes would let a token mint or read other credentials.
+const adminExcluded = ["/edgesonic/auth/", "/edgesonic/mcp/", "/edgesonic/users/updateSelf", "/edgesonic/features/secrets/"];
+
+export function isMcpAdminPath(pathname: string): boolean {
+  return adminPrefixes.some(prefix => pathname.startsWith(prefix))
+    && !adminExcluded.some(prefix => pathname.startsWith(prefix))
+    && !pathname.split("/").some(part => part === "." || part === "..");
+}
+
 export function isMcpOperationAllowed(method: string, pathname: string, scopes: readonly string[]): boolean {
   const scope = routes[`${method.toUpperCase()} ${pathname}`];
-  return !!scope && scopes.includes(scope);
+  if (scope && scopes.includes(scope)) return true;
+  return scopes.includes("mcp:admin") && isMcpAdminPath(pathname);
 }
 
 export class McpOperationError extends Error {
   constructor(message: string, readonly status = 400, readonly details?: unknown) { super(message); }
 }
 
+export function isStructuredResponse(response: Response): boolean {
+  const type = response.headers.get("Content-Type") || "";
+  return type.includes("application/json") || type.includes("application/xml");
+}
+
 export async function operationResponse(response: Response): Promise<Record<string, unknown>> {
-  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+  if (!isStructuredResponse(response)) {
     await response.body?.cancel();
     throw new McpOperationError(`Operation returned HTTP ${response.status}`, response.ok ? 502 : response.status);
   }
-  const data = await response.json<Record<string, unknown>>();
+  const data = response.headers.get("Content-Type")!.includes("application/json")
+    ? await response.json<Record<string, unknown>>()
+    : xmlToJson(await response.text());
   const inner = data["subsonic-response"] as Record<string, unknown> | undefined;
   if (!response.ok || data.ok === false || inner?.status === "failed") {
     const error = (inner?.error ?? data.error) as string | { message?: string } | undefined;
@@ -48,10 +67,10 @@ export async function operationResponse(response: Response): Promise<Record<stri
   return inner ?? data;
 }
 
-export function invokeOperation(
+export function dispatchOperation(
   dispatch: AppDispatch, origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal,
   method: string, path: string, body?: unknown,
-): Promise<Record<string, unknown>> {
+): Promise<Response> {
   const url = new URL(path, origin);
   if (url.origin !== new URL(origin).origin || !isMcpOperationAllowed(method, url.pathname, principal.scopes)) {
     throw new McpOperationError("Operation not authorized", 403);
@@ -60,5 +79,12 @@ export function invokeOperation(
   const headers = new Headers();
   if (body !== undefined) headers.set("Content-Type", "application/json");
   const request = new Request(url, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-  return Promise.resolve(dispatch(request, withMcpPrincipal(env, principal), ctx)).then(operationResponse);
+  return Promise.resolve(dispatch(request, withMcpPrincipal(env, principal), ctx));
+}
+
+export async function invokeOperation(
+  dispatch: AppDispatch, origin: string, env: Env, ctx: ExecutionContext, principal: McpPrincipal,
+  method: string, path: string, body?: unknown,
+): Promise<Record<string, unknown>> {
+  return operationResponse(await dispatchOperation(dispatch, origin, env, ctx, principal, method, path, body));
 }

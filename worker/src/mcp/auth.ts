@@ -11,7 +11,8 @@ import { OAuthStore } from "./oauthStore";
 
 export { withMcpPrincipal } from "./context";
 export type { McpPrincipal } from "./context";
-export const MCP_SCOPES = ["mcp:read", "mcp:upload", "mcp:write", "mcp:delete"] as const;
+export const MCP_SCOPES = ["mcp:read", "mcp:upload", "mcp:write", "mcp:delete", "mcp:admin"] as const;
+const MCP_ADMIN_LEVEL = 2;
 type Dispatcher = (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
 type McpDispatcher = (request: Request, env: Env, ctx: ExecutionContext, principal: McpPrincipal) => Promise<Response> | Response;
 type GrantProps = { username: string; authSource: "local" | "sso"; issuer?: string; subject?: string };
@@ -56,6 +57,7 @@ async function livePrincipal(env: Env, url: string, props: GrantProps, scopes: s
   if (!(await hasPermission(env, user, "browse"))) return null;
   if (!(await hasPermission(env, user, "upload"))) { const i = effective.indexOf("mcp:upload"); if (i >= 0) effective.splice(i, 1); }
   if (isDemoMode(env) || !(await hasPermission(env, user, "delete"))) { const i = effective.indexOf("mcp:delete"); if (i >= 0) effective.splice(i, 1); }
+  if (isDemoMode(env) || user.level < MCP_ADMIN_LEVEL) { const i = effective.indexOf("mcp:admin"); if (i >= 0) effective.splice(i, 1); }
   if (!effective.includes("mcp:read")) return null;
   return { user, scopes: effective };
 }
@@ -65,6 +67,7 @@ const scopeLabels: Record<string, string> = {
   "mcp:upload": "Upload files and submit tags / 上传文件和提交标签",
   "mcp:write": "Edit metadata, organize files and transcode / 修改元数据、整理文件和转码",
   "mcp:delete": "Permanently delete or overwrite files / 永久删除或覆盖文件",
+  "mcp:admin": "Administer users, activation, permissions, settings and server operations (administrators only) / 管理用户、激活、权限、设置和服务器操作（仅管理员）",
 };
 
 function consentPage(details: ConsentDescription, handle: string): string {
@@ -73,7 +76,7 @@ function consentPage(details: ConsentDescription, handle: string): string {
 <p>${details.clientDomain ? `Published by ${escape(details.clientDomain)}.` : "This application's name is not verified."} Access will be sent to ${escape(details.redirectHost)}.</p>
 ${details.redirectIsLoopback ? "<p>This grants access to an application on your computer. Continue only if you started this request.</p>" : ""}
 <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
-${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
+${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" || s === "mcp:admin" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
 <button name="decision" value="approve">Allow</button><button name="decision" value="deny">Deny</button></form>`;
 }
 

@@ -23,7 +23,7 @@ export class LocalOAuthProvider implements OAuthClientProvider {
     return provider;
   }
   get redirectUrl() { return this.redirect; }
-  get clientMetadata() { return { client_name: 'EdgeSonic local bridge', redirect_uris: [this.redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' as const, scope: 'mcp:read mcp:upload mcp:write mcp:delete' }; }
+  get clientMetadata() { return { client_name: 'EdgeSonic local bridge', redirect_uris: [this.redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' as const, scope: 'mcp:read mcp:upload mcp:write mcp:delete mcp:admin' }; }
   state() { return this.nonce; }
   clientInformation() { return this.stored.client; }
   tokens() { return this.stored.tokens; }

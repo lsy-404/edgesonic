@@ -16,8 +16,26 @@ Enable **Settings → System → Feature Flags → MCP server** (`mcp_enabled`).
 | `mcp:upload` | 上传文件、提交本地解析的标签、请求上传后转码。 |
 | `mcp:write` | 修改标签、移动、复制、整理文件、请求已入库歌曲转码。 |
 | `mcp:delete` | 将 R2 文件、文件夹移入回收站或授权上传时覆盖文件。默认不勾选，需要管理员和删除权限。 |
+| `mcp:admin` | 管理用户、激活与激活码、权限矩阵，并通过 `call_api` 调用其余管理和 Subsonic 端点。默认不勾选，仅等级 2 及以上的管理员账号可获得，演示模式下不可用。 |
 
 每个工具还受当前账号权限约束。已登录的用户可通过同源会话调用 `GET /edgesonic/mcp/grants` 查看授权，并向 `POST /edgesonic/mcp/grants/revoke` 提交 JSON `{"grantId":"…"}` 撤销指定授权。
+
+## 服务器管理
+
+授予 `mcp:admin` 后可用以下工具，每次调用都按当前管理员账号执行，与网页设置的限制相同：管理员级账号只能由超级管理员修改，不能提升自己或修改自己的激活状态。
+
+- `list_users`、`get_user`、`update_user`：查看账号，修改等级（0 访客、1 用户、2 管理员、3 超级管理员）、启用状态和邮箱。
+- `set_user_activation`：设为 `permanent`、`until`（Unix 秒）或 `disabled`。`revoke_user_access` 注销该账号全部会话（`sessions`）或删除其 Subsonic 密码和 API 密钥（`credentials`）。
+- `list_activation_codes`、`create_activation_code`、`revoke_activation_code`：激活码类型为 `permanent`、`duration`（`durationDays`）或 `window`（`windowStart`/`windowEnd`），`maxUses` 默认 1。
+- `list_permissions`、`update_permissions`：读取和修改等级 0–2 的权限矩阵。
+- `list_api_endpoints`、`call_api`：列出并调用其余 `/edgesonic`、`/storage`、`/tag` 和 `/rest` 端点。登录、凭据、OAuth 授权和已存密钥相关端点不可调用。二进制响应只返回大小。
+
+## Skills
+
+服务器按 MCP Skills 扩展（`io.modelcontextprotocol/skills`）提供技能，客户端可通过 `skills/list` 发现并读取 `skill://edgesonic/<name>/SKILL.md`：
+
+- `library-curation`：检索、补全歌词和封面、复核重复、上传和整理文件的流程。
+- `server-administration`：账号、激活码、权限和通用端点的管理流程，仅在授予 `mcp:admin` 时列出。
 
 ## 给音乐库代理的指令示例
 
