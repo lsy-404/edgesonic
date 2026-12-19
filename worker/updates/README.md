@@ -10,3 +10,7 @@ new Worker version is deployed.
 Patches must be additive and backward-compatible with the currently deployed
 Worker. Do not include transaction-control statements or `PRAGMA`, `ATTACH`,
 `DETACH`, `VACUUM`, or `DROP`.
+
+The updater runs every statement of a patch in one D1 `batch()`, so a failing
+statement rolls the whole patch back. End each statement with `;` at the end of
+a line. A `CREATE TRIGGER` may span lines and ends at its `END;` line.

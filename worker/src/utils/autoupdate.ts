@@ -472,14 +472,41 @@ async function applyPatch(db: D1Database, manifest: UpdateManifest, files: Map<s
     if (existing.sha256 !== digest) throw new UpdateError("Database patch id was reused with different content", 409);
     return false;
   }
-  const sql = new TextDecoder().decode(bytes).trim();
-  if (!sql) throw new UpdateError("Database patch is empty", 400);
-  if (/\b(PRAGMA|ATTACH|DETACH|VACUUM|DROP|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(sql)) throw new UpdateError("Database patch contains a forbidden statement", 400);
-  const releaseVersion = manifest.version.replace(/'/g, "''");
-  const patchId = patch.id.replace(/'/g, "''");
-  const now = Math.floor(Date.now() / 1000);
-  await db.exec(`BEGIN;\n${sql}\nINSERT INTO autoupdate_patches (patch_id, release_version, sha256, applied_at) VALUES ('${patchId}', '${releaseVersion}', '${digest}', ${now});\nCOMMIT;`);
+  const statements = splitPatchStatements(new TextDecoder().decode(bytes));
+  if (statements.length === 0) throw new UpdateError("Database patch is empty", 400);
+  if (statements.some(isForbiddenPatchStatement)) throw new UpdateError("Database patch contains a forbidden statement", 400);
+  // D1 rejects explicit BEGIN/COMMIT; batch() runs every statement in one implicit transaction.
+  await db.batch([
+    ...statements.map((statement) => db.prepare(statement)),
+    db.prepare("INSERT INTO autoupdate_patches (patch_id, release_version, sha256, applied_at) VALUES (?, ?, ?, ?)")
+      .bind(patch.id, manifest.version, digest, Math.floor(Date.now() / 1000)),
+  ]);
   return true;
+}
+
+// Statements end at a line ending in ";"; a CREATE TRIGGER ends only at its "END;" line.
+export function splitPatchStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current: string[] = [];
+  for (const rawLine of sql.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || (current.length === 0 && line.startsWith("--"))) continue;
+    current.push(line);
+    const text = current.join("\n");
+    const isTrigger = /^CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(text);
+    if (isTrigger ? /\bEND\s*;$/i.test(line) : line.endsWith(";")) {
+      statements.push(text.replace(/;$/, ""));
+      current = [];
+    }
+  }
+  if (current.length) statements.push(current.join("\n"));
+  return statements;
+}
+
+function isForbiddenPatchStatement(statement: string): boolean {
+  if (/^(PRAGMA|ATTACH|DETACH|VACUUM|DROP|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(statement)) return true;
+  if (/\b(PRAGMA|ATTACH|DETACH|VACUUM|DROP|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(statement)) return true;
+  return /\bBEGIN\b/i.test(statement) && !/^CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(statement);
 }
 
 async function healthCheck(requestUrl: string, expectedVersion: string): Promise<boolean> {
