@@ -1,3 +1,11 @@
 {
-  "announcements": []
+  "announcements": [
+    {
+      "id": "d1-reads-r2-pricing-2026-12",
+      "title": "重要：D1 读取用量与 R2 涨价 / Important: D1 reads and R2 pricing",
+      "body": "**中文**\n\n1. **D1 读取用量偏高**：v1.x 的部分查询没有走索引（专辑列表、后台任务队列等），会扫描整张表，D1 读取行数可能远高于实际需要。v2.0.0 起已补齐索引。\n2. **R2 存储涨价**：Cloudflare 计划把 R2 Standard 存储从 $0.015 调到 $0.0185 / GB·月。新订阅或重新订阅自 2027-01-01 起生效，现有订阅自 2027-03-15 起生效。\n\n建议尽快：\n\n- 升级到 v2.2 或更新版本。从 v1.x 升级会跨大版本，需要在更新页确认。\n- 在「来源」页开启 **R2 存储类别**：长期未播放的音频转入 Infrequent Access（$0.01 / GB·月），常听的自动回到 Standard。\n- 或开启 **R2 释放**：把冷门原文件移到 S3 兼容存储（如 Backblaze B2）或 WebDAV，R2 只保留常听部分。\n\n**English**\n\n1. **High D1 read usage**: some v1.x queries (album lists, the background work queue and others) ran without an index and scanned whole tables, so D1 rows read can be far above what is needed. v2.0.0 adds the missing indexes.\n2. **R2 storage price increase**: Cloudflare plans to raise R2 Standard storage from $0.015 to $0.0185 per GB-month, from 2027-01-01 for new or restarted subscriptions and from 2027-03-15 for existing ones.\n\nWe recommend, as soon as possible:\n\n- Upgrade to v2.2 or later. Upgrading from v1.x crosses a major version and must be confirmed on the update page.\n- Turn on **R2 storage class** on the Sources page: audio that has not been played for a long time moves to Infrequent Access ($0.01 per GB-month), and audio that is played often moves back to Standard.\n- Or turn on **R2 release** to move cold originals to S3-compatible storage (such as Backblaze B2) or WebDAV, keeping only frequently played audio in R2.",
+      "kind": "warning",
+      "presentation": "modal"
+    }
+  ]
 }
