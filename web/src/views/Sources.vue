@@ -601,14 +601,15 @@ async function runRelease() {
   releaseBusy.value = "";
 }
 
-interface R2ClassConfig { enabled: boolean; idleDays: number; promotePlays: number; dailyLimitMb: number }
-interface R2ClassRun { ts?: number; demoted?: number; promoted?: number; failed?: number; bytes?: number }
+interface R2ClassConfig { enabled: boolean; demoteMargin: number; promoteMargin: number; horizonMonths: number; dailyLimitMb: number }
+interface R2ClassRun { ts?: number; demoted?: number; failed?: number; bytes?: number }
 interface R2ClassPreview {
+  breakEvenReadsPerMonth: number;
   standard: { count: number; bytes: number }; infrequentAccess: { count: number; bytes: number };
-  demote: { count: number; bytes: number }; promote: { count: number; bytes: number }; monthlySavingUsd: number;
+  demote: { count: number; bytes: number }; monthlyCostUsd: { allStandard: number; model: number };
 }
 
-const classConfig = ref<R2ClassConfig>({ enabled: false, idleDays: 60, promotePlays: 2, dailyLimitMb: 10240 });
+const classConfig = ref<R2ClassConfig>({ enabled: false, demoteMargin: 0.5, promoteMargin: 1.5, horizonMonths: 3, dailyLimitMb: 10240 });
 const classLastRun = ref<R2ClassRun | null>(null);
 const classPreview = ref<R2ClassPreview | null>(null);
 const classBusy = ref<"" | "save" | "preview" | "run">("");
@@ -648,7 +649,7 @@ async function runStorageClass() {
     if (!data.ok) throw new Error(data.error);
     classLastRun.value = { ts: Math.floor(Date.now() / 1000), ...data.result };
     classPreview.value = null;
-    showToast(t("sources.r2StorageClass.runDone", { demoted: data.result.demoted, promoted: data.result.promoted, failed: data.result.failed }));
+    showToast(t("sources.r2StorageClass.runDone", { demoted: data.result.demoted, failed: data.result.failed }));
   } catch { showToast(t("sources.r2StorageClass.runFailed"), "error"); }
   classBusy.value = "";
 }
@@ -771,17 +772,18 @@ onUnmounted(() => {
           <label class="form-label enabled-label">{{ t("sources.r2StorageClass.enabled") }}</label>
           <FluentSwitch :aria-label="t('sources.r2StorageClass.enabled')" v-model="classConfig.enabled" />
         </div>
-        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.idleDays") }}</label><input v-model.number="classConfig.idleDays" type="number" min="1" max="3650" class="form-input" /></div>
-        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.promotePlays") }}</label><input v-model.number="classConfig.promotePlays" type="number" min="1" max="1000" class="form-input" /></div>
+        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.demoteMargin") }}</label><input v-model.number="classConfig.demoteMargin" type="number" min="0.01" max="100" step="0.1" class="form-input" /></div>
+        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.promoteMargin") }}</label><input v-model.number="classConfig.promoteMargin" type="number" min="0.01" max="100" step="0.1" class="form-input" /></div>
+        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.horizonMonths") }}</label><input v-model.number="classConfig.horizonMonths" type="number" min="1" max="120" step="1" class="form-input" /></div>
         <div class="form-group span-all"><label class="form-label">{{ t("sources.r2StorageClass.dailyLimitMb") }}</label><input v-model.number="classConfig.dailyLimitMb" type="number" min="1" class="form-input" /></div>
         <div class="release-actions span-all">
           <button class="btn-primary" :disabled="classBusy !== ''" @click="saveStorageClass">{{ t("sources.save") }}</button>
           <button class="btn-secondary" :disabled="classBusy !== ''" @click="previewStorageClass">{{ t("sources.r2StorageClass.refresh") }}</button>
           <button class="btn-secondary" :disabled="classBusy !== '' || !classConfig.enabled" @click="runStorageClass">{{ classBusy === "run" ? t("sources.r2StorageClass.running") : t("sources.r2StorageClass.runNow") }}</button>
         </div>
-        <span v-if="classPreview" class="field-hint span-all">{{ t("sources.r2StorageClass.previewResult", { standardCount: classPreview.standard.count, standardSize: formatBytes(classPreview.standard.bytes), iaCount: classPreview.infrequentAccess.count, iaSize: formatBytes(classPreview.infrequentAccess.bytes), demoteCount: classPreview.demote.count, demoteSize: formatBytes(classPreview.demote.bytes), promoteCount: classPreview.promote.count, promoteSize: formatBytes(classPreview.promote.bytes), cost: classPreview.monthlySavingUsd.toFixed(2) }) }}</span>
+        <span v-if="classPreview" class="field-hint span-all">{{ t("sources.r2StorageClass.previewResult", { standardCount: classPreview.standard.count, standardSize: formatBytes(classPreview.standard.bytes), iaCount: classPreview.infrequentAccess.count, iaSize: formatBytes(classPreview.infrequentAccess.bytes), demoteCount: classPreview.demote.count, demoteSize: formatBytes(classPreview.demote.bytes), breakEven: classPreview.breakEvenReadsPerMonth.toFixed(2), allStandard: classPreview.monthlyCostUsd.allStandard.toFixed(2), model: classPreview.monthlyCostUsd.model.toFixed(2) }) }}</span>
         <span v-if="classLastRun?.ts" class="field-hint span-all">
-          {{ t("sources.r2StorageClass.lastRun", { time: new Date(classLastRun.ts * 1000).toLocaleString(), demoted: classLastRun.demoted ?? 0, promoted: classLastRun.promoted ?? 0, size: formatBytes(classLastRun.bytes ?? 0), failed: classLastRun.failed ?? 0 }) }}
+          {{ t("sources.r2StorageClass.lastRun", { time: new Date(classLastRun.ts * 1000).toLocaleString(), demoted: classLastRun.demoted ?? 0, size: formatBytes(classLastRun.bytes ?? 0), failed: classLastRun.failed ?? 0 }) }}
         </span>
       </div>
     </div>

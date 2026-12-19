@@ -570,7 +570,8 @@ CREATE TABLE IF NOT EXISTS storage_objects (
   updated_at INTEGER DEFAULT (unixepoch()),
   storage_class TEXT NOT NULL DEFAULT 'Standard' CHECK (storage_class IN ('Standard', 'InfrequentAccess')),
   class_changed_at INTEGER,
-  class_play_snapshot INTEGER
+  ia_reads INTEGER NOT NULL DEFAULT 0,
+  ia_last_read_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS storage_entries (

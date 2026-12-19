@@ -1932,10 +1932,11 @@
     },
     "r2StorageClass": {
       "title": "R2 存储类别",
-      "hint": "把一段时间没人播放的原始文件改写为 Infrequent Access（$0.01/GB·月，每次读取另收 $0.01/GB），被再次播放后改回 Standard。已收藏的歌曲保持 Standard。每次改写按一次 R2 读和一次写计费，Infrequent Access 最短存储 30 天。",
+      "hint": "按预期成本选择存储类别。每日扫描把预期读取很少的原始文件改写为 Infrequent Access（$0.01/GB·月，每次读取另收 $0.01/GB）；Infrequent Access 原始文件被播放时，若读取频率高于盈亏点则改回 Standard。已收藏的歌曲保持 Standard。每次改写按一次 R2 读和一次写计费，Infrequent Access 最短存储 30 天。",
       "enabled": "每日自动选择存储类别",
-      "idleDays": "至少闲置（天）",
-      "promotePlays": "改回 Standard 所需播放次数",
+      "demoteMargin": "降级系数",
+      "promoteMargin": "升级系数",
+      "horizonMonths": "回本期（月）",
       "dailyLimitMb": "每日上限（MB）",
       "refresh": "预览",
       "runNow": "立即运行",
@@ -1943,10 +1944,10 @@
       "saved": "R2 存储类别设置已保存",
       "saveFailed": "无法保存 R2 存储类别设置",
       "previewFailed": "无法加载预览",
-      "runDone": "{demoted} 个改为 Infrequent Access，{promoted} 个改回 Standard，{failed} 个失败",
+      "runDone": "{demoted} 个改为 Infrequent Access，{failed} 个失败",
       "runFailed": "R2 存储类别未能运行",
-      "previewResult": "Standard {standardCount} 个文件（{standardSize}），Infrequent Access {iaCount} 个文件（{iaSize}）。下次运行：{demoteCount} 个（{demoteSize}）改为 Infrequent Access，{promoteCount} 个（{promoteSize}）改回 Standard；每月约节省 ${cost}（未计每日上限）",
-      "lastRun": "上次运行 {time}：{demoted} 个改为 Infrequent Access，{promoted} 个改回 Standard，改写 {size}，{failed} 个失败"
+      "previewResult": "盈亏点每月 {breakEven} 次读取。Standard {standardCount} 个文件（{standardSize}），Infrequent Access {iaCount} 个文件（{iaSize}）。下次运行：{demoteCount} 个（{demoteSize}）改为 Infrequent Access。每月存储成本：全部 Standard ${allStandard}，按此模型 ${model}（未计每日上限）",
+      "lastRun": "上次运行 {time}：{demoted} 个改为 Infrequent Access，改写 {size}，{failed} 个失败"
     },
     "scanStatus": {
       "idle": "扫描",

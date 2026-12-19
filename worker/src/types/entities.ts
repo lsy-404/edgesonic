@@ -85,6 +85,7 @@ export interface SongInstance {
   parent_instance_id: string | null;
   storage_uri: string;
   logical_path?: string | null;
+  object_storage_class?: string | null;
   storage_object_id: string | null;
   transcode_profile: string | null;
   suffix: string;

@@ -95,7 +95,9 @@ function buildDb() {
       compilation INTEGER DEFAULT 0, participants TEXT,
       created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
     );
+    CREATE TABLE storage_objects (id TEXT PRIMARY KEY, storage_class TEXT);
     CREATE TABLE song_instances (
+      storage_object_id TEXT,
       id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT,
       storage_uri TEXT NOT NULL, suffix TEXT, content_type TEXT,
       size INTEGER, bit_rate INTEGER, duration INTEGER,

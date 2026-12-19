@@ -1946,10 +1946,11 @@
     },
     "r2StorageClass": {
       "title": "R2 storage class",
-      "hint": "Rewrites originals nobody has played for a while to Infrequent Access ($0.01/GB-month, $0.01/GB per read) and returns them to Standard when they are played again. Starred songs stay in Standard. Each rewrite is billed as an R2 read and write, and Infrequent Access has a 30-day minimum.",
+      "hint": "Chooses the storage class by expected cost. The daily scan moves originals with few expected reads to Infrequent Access ($0.01/GB-month, $0.01/GB per read); a play of an Infrequent Access original returns it to Standard when its read rate is above break-even. Starred songs stay in Standard. Each rewrite is billed as an R2 read and write, and Infrequent Access has a 30-day minimum.",
       "enabled": "Choose storage class daily",
-      "idleDays": "Idle for at least (days)",
-      "promotePlays": "Plays to return to Standard",
+      "demoteMargin": "Demote margin",
+      "promoteMargin": "Promote margin",
+      "horizonMonths": "Payback horizon (months)",
       "dailyLimitMb": "Daily limit (MB)",
       "refresh": "Preview",
       "runNow": "Run now",
@@ -1957,10 +1958,10 @@
       "saved": "R2 storage class settings saved",
       "saveFailed": "Could not save R2 storage class settings",
       "previewFailed": "Could not load the preview",
-      "runDone": "Moved {demoted} to Infrequent Access and {promoted} to Standard, {failed} failed",
+      "runDone": "Moved {demoted} to Infrequent Access, {failed} failed",
       "runFailed": "R2 storage class did not run",
-      "previewResult": "Standard {standardCount} files ({standardSize}), Infrequent Access {iaCount} files ({iaSize}). Next run: {demoteCount} files ({demoteSize}) to Infrequent Access, {promoteCount} files ({promoteSize}) to Standard; saves about ${cost} per month (before the daily limit)",
-      "lastRun": "Last run {time}: {demoted} to Infrequent Access, {promoted} to Standard, {size} rewritten, {failed} failed"
+      "previewResult": "Break-even {breakEven} reads per month. Standard {standardCount} files ({standardSize}), Infrequent Access {iaCount} files ({iaSize}). Next run: {demoteCount} files ({demoteSize}) to Infrequent Access. Monthly storage cost ${allStandard} all in Standard, ${model} with this model (before the daily limit)",
+      "lastRun": "Last run {time}: {demoted} to Infrequent Access, {size} rewritten, {failed} failed"
     },
     "scanStatus": {
       "idle": "Scan",

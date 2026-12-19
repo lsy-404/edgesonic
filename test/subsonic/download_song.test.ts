@@ -110,7 +110,9 @@ function buildDb(): DatabaseSync {
     CREATE TABLE storage_entries (
       id TEXT PRIMARY KEY, source_id TEXT NOT NULL, instance_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL
     );
+    CREATE TABLE storage_objects (id TEXT PRIMARY KEY, storage_class TEXT);
     CREATE TABLE song_instances (
+      storage_object_id TEXT,
       id TEXT PRIMARY KEY, master_id TEXT NOT NULL, source_id TEXT NOT NULL,
       storage_uri TEXT NOT NULL, suffix TEXT NOT NULL, content_type TEXT,
       bit_rate INTEGER, size INTEGER, duration INTEGER,

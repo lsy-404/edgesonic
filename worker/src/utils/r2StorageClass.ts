@@ -13,11 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// R2 storage class by play frequency: idle Standard objects are rewritten to
-// Infrequent Access, and IA objects that are played again return to Standard.
-// Play signal is the annotations table; streaming writes nothing.
+// R2 storage class by expected cost. The daily scan demotes idle Standard
+// objects whose estimated read rate is below break-even; plays of an
+// Infrequent Access original promote it when its observed rate is above.
 
-import { r2MonthlyStorageUsd } from "../../../shared/r2Pricing";
+import {
+  breakEvenReadsPerMonth, estimateReadRate, monthlyCostUsd, shouldDemote, shouldPromote,
+} from "../../../shared/r2StorageCost";
 import { getFeatureString, invalidateFeatureString } from "./features";
 import { R2_SOURCE_ID } from "./storageResolver";
 
@@ -28,6 +30,9 @@ const MAX_ROWS_PER_RUN = 100;
 const CRON_DEADLINE_MS = 10 * 60 * 1000;
 export const MANUAL_DEADLINE_MS = 60 * 1000;
 const DAY_SEC = 86400;
+const MONTH_SEC = 30 * DAY_SEC;
+const CLAIM_SEC = 300;
+const GB = 1024 ** 3;
 const MB = 1024 * 1024;
 const STANDARD = "Standard";
 const IA = "InfrequentAccess";
@@ -35,21 +40,22 @@ type StorageClass = typeof STANDARD | typeof IA;
 
 export interface R2StorageClassConfig {
   enabled: boolean;
-  idleDays: number;
-  promotePlays: number;
+  demoteMargin: number;
+  promoteMargin: number;
+  horizonMonths: number;
   dailyLimitMb: number;
 }
 
 export const R2_STORAGE_CLASS_DEFAULTS: R2StorageClassConfig = {
   enabled: false,
-  idleDays: 60,
-  promotePlays: 2,
+  demoteMargin: 0.5,
+  promoteMargin: 1.5,
+  horizonMonths: 3,
   dailyLimitMb: 10240,
 };
 
 export interface R2StorageClassResult {
   demoted: number;
-  promoted: number;
   corrected: number;
   skipped: number;
   failed: number;
@@ -65,15 +71,21 @@ function intInRange(value: unknown, min: number, max: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null;
 }
 
-// Returns null when the value is not a complete valid config.
+function numberInRange(value: unknown, max: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= max ? value : null;
+}
+
+// Returns null when the value is not a complete valid config; unknown keys are ignored.
 export function parseR2StorageClassConfig(raw: unknown): R2StorageClassConfig | null {
   if (typeof raw !== "object" || raw === null) return null;
   const input = raw as Record<string, unknown>;
-  const idleDays = intInRange(input.idleDays, 1, 3650);
-  const promotePlays = intInRange(input.promotePlays, 1, 1000);
+  const demoteMargin = numberInRange(input.demoteMargin, 100);
+  const promoteMargin = numberInRange(input.promoteMargin, 100);
+  const horizonMonths = numberInRange(input.horizonMonths, 120);
   const dailyLimitMb = intInRange(input.dailyLimitMb, 1, 1_000_000);
-  if (typeof input.enabled !== "boolean" || idleDays === null || promotePlays === null || dailyLimitMb === null) return null;
-  return { enabled: input.enabled, idleDays, promotePlays, dailyLimitMb };
+  if (typeof input.enabled !== "boolean" || demoteMargin === null || promoteMargin === null
+    || horizonMonths === null || dailyLimitMb === null) return null;
+  return { enabled: input.enabled, demoteMargin, promoteMargin, horizonMonths, dailyLimitMb };
 }
 
 export async function getR2StorageClassConfig(env: Env): Promise<R2StorageClassConfig> {
@@ -111,102 +123,123 @@ const OBJECT_STATS_SQL = `
       FROM song_instances i
      WHERE i.source_id = '${R2_SOURCE_ID}' AND i.source_type = 'original' AND i.missing = 0
        AND i.storage_uri LIKE 'r2://objects/%' AND i.storage_object_id IS NOT NULL
-  ), obj AS (
-    SELECT o.id, o.physical_key, o.size, o.storage_class, o.class_changed_at,
-           o.class_play_snapshot, COALESCE(o.last_modified, o.created_at, 0) AS stored_at,
-           MAX(inst.plays) AS plays, MAX(inst.last_play) AS last_play, MAX(inst.starred) AS starred
-      FROM inst JOIN storage_objects o ON o.id = inst.oid
-     GROUP BY o.id
-  )`;
+  )
+  SELECT o.id, o.physical_key, o.size, o.storage_class, o.class_changed_at, o.ia_reads,
+         COALESCE(o.last_modified, o.created_at, 0) AS stored_at,
+         MAX(inst.plays) AS plays, MAX(inst.last_play) AS last_play, MAX(inst.starred) AS starred
+    FROM inst JOIN storage_objects o ON o.id = inst.oid
+   GROUP BY o.id`;
 
-// ?1 stored-before cutoff, ?2 idle cutoff, ?3 promote threshold, ?4 recent-play cutoff
-const DEMOTE_COND = `storage_class = '${STANDARD}' AND stored_at < ?1 AND starred = 0 AND COALESCE(last_play, 0) < ?2`;
-const PROMOTE_COND = `storage_class = '${IA}' AND plays - COALESCE(class_play_snapshot, 0) >= ?3 AND COALESCE(last_play, 0) >= ?4`;
-
-function cutoffs(config: R2StorageClassConfig, now: number) {
-  return [now - 30 * DAY_SEC, now - config.idleDays * DAY_SEC, config.promotePlays, now - 30 * DAY_SEC];
-}
-
-export interface R2StorageClassPreview {
-  standard: { count: number; bytes: number };
-  infrequentAccess: { count: number; bytes: number };
-  demote: { count: number; bytes: number };
-  promote: { count: number; bytes: number };
-  monthlySavingUsd: number;
-}
-
-export async function previewR2StorageClass(env: Env, config: R2StorageClassConfig): Promise<R2StorageClassPreview> {
-  const row = await env.DB.prepare(
-    `${OBJECT_STATS_SQL}
-     SELECT COALESCE(SUM(storage_class = '${STANDARD}'), 0) AS std_count,
-            COALESCE(SUM(CASE WHEN storage_class = '${STANDARD}' THEN size END), 0) AS std_bytes,
-            COALESCE(SUM(storage_class = '${IA}'), 0) AS ia_count,
-            COALESCE(SUM(CASE WHEN storage_class = '${IA}' THEN size END), 0) AS ia_bytes,
-            COALESCE(SUM(${DEMOTE_COND}), 0) AS demote_count,
-            COALESCE(SUM(CASE WHEN ${DEMOTE_COND} THEN size END), 0) AS demote_bytes,
-            COALESCE(SUM(${PROMOTE_COND}), 0) AS promote_count,
-            COALESCE(SUM(CASE WHEN ${PROMOTE_COND} THEN size END), 0) AS promote_bytes
-       FROM obj`,
-  ).bind(...cutoffs(config, Math.floor(Date.now() / 1000))).first<Record<string, number>>();
-  const r = row ?? {};
-  const n = (key: string) => r[key] ?? 0;
-  const demote = { count: n("demote_count"), bytes: n("demote_bytes") };
-  const promote = { count: n("promote_count"), bytes: n("promote_bytes") };
-  return {
-    standard: { count: n("std_count"), bytes: n("std_bytes") },
-    infrequentAccess: { count: n("ia_count"), bytes: n("ia_bytes") },
-    demote,
-    promote,
-    monthlySavingUsd: r2MonthlyStorageUsd(demote.bytes, 0) - r2MonthlyStorageUsd(0, demote.bytes)
-      - (r2MonthlyStorageUsd(0, promote.bytes) - r2MonthlyStorageUsd(promote.bytes, 0)),
-  };
-}
-
-interface Candidate {
+interface ObjectRow {
   id: string;
   physical_key: string;
   size: number;
   storage_class: string;
-  plays: number;
-  to: StorageClass;
+  class_changed_at: number | null;
+  ia_reads: number;
+  stored_at: number;
+  plays: number | null;
+  last_play: number | null;
+  starred: number;
 }
 
-// Promotions first: they stop retrieval charges on played tracks.
-async function loadCandidates(env: Env, config: R2StorageClassConfig, now: number): Promise<Candidate[]> {
-  const params = cutoffs(config, now);
-  const rows = await env.DB.prepare(
-    `${OBJECT_STATS_SQL}
-     SELECT id, physical_key, size, storage_class, COALESCE(plays, 0) AS plays,
-            CASE WHEN ${PROMOTE_COND} THEN '${STANDARD}' ELSE '${IA}' END AS "to"
-       FROM obj
-      WHERE (${PROMOTE_COND}) OR (${DEMOTE_COND})
-      ORDER BY (storage_class = '${IA}') DESC, COALESCE(last_play, 0) ASC, id ASC
-      LIMIT ?5`,
-  ).bind(...params, MAX_ROWS_PER_RUN).all<Candidate>();
-  return rows.results ?? [];
+async function loadObjects(env: Env): Promise<ObjectRow[]> {
+  return (await env.DB.prepare(OBJECT_STATS_SQL).all<ObjectRow>()).results ?? [];
+}
+
+function readRateOf(row: ObjectRow, now: number): number {
+  return estimateReadRate({ plays: row.plays ?? 0, lastPlay: row.last_play, storedAt: row.stored_at }, now);
+}
+
+// Standard, unstarred, idle and stored for at least 30 days, with a read rate below break-even.
+function demotions(rows: ObjectRow[], config: R2StorageClassConfig, now: number): { row: ObjectRow; rate: number }[] {
+  const cutoff = now - 30 * DAY_SEC;
+  const out: { row: ObjectRow; rate: number }[] = [];
+  for (const row of rows) {
+    if (row.storage_class !== STANDARD || row.starred || row.stored_at >= cutoff || (row.last_play ?? 0) >= cutoff) continue;
+    const rate = readRateOf(row, now);
+    if (shouldDemote(rate, config, now)) out.push({ row, rate });
+  }
+  return out;
+}
+
+export interface R2StorageClassPreview {
+  breakEvenReadsPerMonth: number;
+  standard: { count: number; bytes: number };
+  infrequentAccess: { count: number; bytes: number };
+  demote: { count: number; bytes: number };
+  monthlyCostUsd: { allStandard: number; model: number };
+}
+
+export async function previewR2StorageClass(env: Env, config: R2StorageClassConfig): Promise<R2StorageClassPreview> {
+  const now = Math.floor(Date.now() / 1000);
+  const rows = await loadObjects(env);
+  const demoted = new Set(demotions(rows, config, now).map((d) => d.row.id));
+  const standard = { count: 0, bytes: 0 };
+  const infrequentAccess = { count: 0, bytes: 0 };
+  const demote = { count: 0, bytes: 0 };
+  let modelStandardBytes = 0;
+  let modelIaBytes = 0;
+  let iaReadGb = 0;
+  for (const row of rows) {
+    const bucket = row.storage_class === IA ? infrequentAccess : standard;
+    bucket.count++;
+    bucket.bytes += row.size;
+    if (demoted.has(row.id)) {
+      demote.count++;
+      demote.bytes += row.size;
+    }
+    if (row.storage_class === IA || demoted.has(row.id)) {
+      const iaRate = row.storage_class === IA
+        ? row.ia_reads / Math.max(1, (now - (row.class_changed_at ?? row.stored_at)) / MONTH_SEC)
+        : 0;
+      modelIaBytes += row.size;
+      iaReadGb += (row.size / GB) * Math.max(readRateOf(row, now), iaRate);
+    } else {
+      modelStandardBytes += row.size;
+    }
+  }
+  return {
+    breakEvenReadsPerMonth: breakEvenReadsPerMonth(now),
+    standard,
+    infrequentAccess,
+    demote,
+    monthlyCostUsd: {
+      allStandard: monthlyCostUsd(standard.bytes + infrequentAccess.bytes, 0, 0, now),
+      model: monthlyCostUsd(modelStandardBytes, modelIaBytes, iaReadGb, now),
+    },
+  };
+}
+
+interface RewriteTarget {
+  id: string;
+  physical_key: string;
+  size: number;
+  storage_class: string;
+  to: StorageClass;
 }
 
 type Outcome = "demoted" | "promoted" | "corrected" | "skipped";
 
 // R2's reported class wins over the column: a lifecycle rule or an earlier run can leave them apart.
-async function rewriteOne(env: Env, candidate: Candidate, now: number): Promise<Outcome> {
-  const key = candidate.physical_key;
+async function rewriteOne(env: Env, target: RewriteTarget, now: number): Promise<Outcome> {
+  const key = target.physical_key;
   if (!key.startsWith("objects/")) return "skipped";
   const object = await env.MUSIC_BUCKET.get(key);
   if (!object) return "skipped";
   const actual = object.storageClass === IA ? IA : STANDARD;
-  if (actual !== candidate.storage_class) {
+  if (actual !== target.storage_class) {
     await object.body.cancel().catch(() => {});
     await env.DB.prepare(
-      `UPDATE storage_objects SET storage_class = ?, class_changed_at = ?, class_play_snapshot = ? WHERE id = ?`,
-    ).bind(actual, now, candidate.plays, candidate.id).run();
+      `UPDATE storage_objects SET storage_class = ?, class_changed_at = ?, ia_reads = 0 WHERE id = ?`,
+    ).bind(actual, now, target.id).run();
     return "corrected";
   }
 
   const written = await env.MUSIC_BUCKET.put(key, object.body.pipeThrough(new FixedLengthStream(object.size)), {
     httpMetadata: object.httpMetadata,
     customMetadata: object.customMetadata,
-    storageClass: candidate.to,
+    storageClass: target.to,
     onlyIf: { etagMatches: object.etag },
   });
   if (!written) return "skipped";
@@ -215,38 +248,85 @@ async function rewriteOne(env: Env, candidate: Candidate, now: number): Promise<
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE storage_objects
-          SET storage_class = ?, class_changed_at = ?, class_play_snapshot = ?, etag = ?, last_modified = ?, updated_at = ?
+          SET storage_class = ?, class_changed_at = ?, ia_reads = 0, etag = ?, last_modified = ?, updated_at = ?
         WHERE id = ?`,
-    ).bind(candidate.to, now, candidate.plays, written.etag, uploaded, now, candidate.id),
+    ).bind(target.to, now, written.etag, uploaded, now, target.id),
     env.DB.prepare(
       `UPDATE song_instances SET source_etag = ?, source_last_modified = ? WHERE storage_object_id = ?`,
-    ).bind(written.etag, uploaded, candidate.id),
+    ).bind(written.etag, uploaded, target.id),
   ]);
-  return candidate.to === IA ? "demoted" : "promoted";
+  return target.to === IA ? "demoted" : "promoted";
 }
 
 export async function runR2StorageClass(env: Env, deadlineMs: number): Promise<R2StorageClassResult> {
-  const result: R2StorageClassResult = { demoted: 0, promoted: 0, corrected: 0, skipped: 0, failed: 0, bytes: 0 };
+  const result: R2StorageClassResult = { demoted: 0, corrected: 0, skipped: 0, failed: 0, bytes: 0 };
   const config = await getR2StorageClassConfig(env);
   if (!config.enabled) return { ...result, error: "disabled" };
 
   const startedAt = Date.now();
   const now = Math.floor(startedAt / 1000);
   const budget = config.dailyLimitMb * MB;
-  for (const candidate of await loadCandidates(env, config, now)) {
+  const candidates = demotions(await loadObjects(env), config, now)
+    .sort((a, b) => a.rate - b.rate || (a.row.id < b.row.id ? -1 : 1))
+    .slice(0, MAX_ROWS_PER_RUN);
+  for (const { row } of candidates) {
     if (Date.now() - startedAt > deadlineMs) break;
-    if (result.bytes + candidate.size > budget) continue;
+    if (result.bytes + row.size > budget) continue;
     try {
-      const outcome = await rewriteOne(env, candidate, now);
+      const outcome = await rewriteOne(env, { ...row, to: IA }, now);
+      if (outcome === "promoted") continue;
       result[outcome]++;
-      if (outcome === "demoted" || outcome === "promoted") result.bytes += candidate.size;
+      if (outcome === "demoted") result.bytes += row.size;
     } catch (error) {
       result.failed++;
       const reason = error instanceof Error ? error.message : String(error);
-      console.error(`[r2StorageClass] ${candidate.id} unchanged: ${reason}`);
+      console.error(`[r2StorageClass] ${row.id} unchanged: ${reason}`);
     }
   }
   return result;
+}
+
+interface PlayedInstance {
+  source_type: string;
+  storage_uri: string;
+  storage_object_id: string | null;
+  object_storage_class?: string | null;
+}
+
+// A play is a request without Range or one starting at byte 0; later ranges are seeks.
+function isPlayStart(range: string | undefined): boolean {
+  return !range || /^bytes=0-/.test(range.trim());
+}
+
+// Counts a play of an Infrequent Access original and promotes it once reads justify it.
+// Standard objects do nothing here, so D1 writes stay limited to Infrequent Access plays.
+export function noteIaRead(env: Env, waitUntil: (p: Promise<unknown>) => void, inst: PlayedInstance, range: string | undefined): void {
+  if (inst.object_storage_class !== IA || !inst.storage_object_id || inst.source_type !== "original"
+    || !inst.storage_uri.startsWith("r2://objects/") || !isPlayStart(range)) return;
+  waitUntil(promoteOnRead(env, inst.storage_object_id).catch((error) => {
+    console.error(`[r2StorageClass] read of ${inst.storage_object_id} not recorded: ${error instanceof Error ? error.message : String(error)}`);
+  }));
+}
+
+async function promoteOnRead(env: Env, objectId: string): Promise<void> {
+  const config = await getR2StorageClassConfig(env);
+  if (!config.enabled) return;
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `UPDATE storage_objects SET ia_reads = ia_reads + 1, ia_last_read_at = ?1
+      WHERE id = ?2 AND storage_class = '${IA}'
+      RETURNING physical_key, size, ia_reads, class_changed_at, COALESCE(last_modified, created_at, ?1) AS stored_at`,
+  ).bind(now, objectId).first<{ physical_key: string; size: number; ia_reads: number; class_changed_at: number | null; stored_at: number }>();
+  if (!row) return;
+  const iaSince = row.class_changed_at ?? row.stored_at;
+  // class_changed_at in the future is another request's claim.
+  if (iaSince > now || !shouldPromote({ sizeBytes: row.size, iaReads: row.ia_reads, iaSinceSec: iaSince }, config, now)) return;
+
+  const claim = await env.DB.prepare(
+    `UPDATE storage_objects SET class_changed_at = ?1 WHERE id = ?2 AND storage_class = '${IA}' AND class_changed_at IS ?3`,
+  ).bind(now + CLAIM_SEC, objectId, row.class_changed_at).run();
+  if (!claim.meta.changes) return;
+  await rewriteOne(env, { id: objectId, physical_key: row.physical_key, size: row.size, storage_class: IA, to: STANDARD }, now);
 }
 
 async function storeLastRun(env: Env, value: R2StorageClassLastRun | { ts: number }): Promise<void> {

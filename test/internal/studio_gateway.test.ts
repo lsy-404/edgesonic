@@ -188,7 +188,7 @@ function buildDatabase(): DatabaseSync {
     CREATE TABLE storage_objects (
       id TEXT PRIMARY KEY, physical_key TEXT NOT NULL UNIQUE, legacy_key TEXT UNIQUE, suffix TEXT NOT NULL,
       content_type TEXT, size INTEGER NOT NULL DEFAULT 0, etag TEXT, last_modified INTEGER,
-      created_at INTEGER, updated_at INTEGER
+      created_at INTEGER, updated_at INTEGER, storage_class TEXT NOT NULL DEFAULT 'Standard'
     );
     CREATE TABLE storage_entries (
       id TEXT PRIMARY KEY, source_id TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL,

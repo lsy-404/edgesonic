@@ -46,6 +46,9 @@ export type SongSearchRow = Pick<
 > & SongNames & SongPhysical;
 
 
+// Storage class of the instance's R2 object, for stream and download to count reads of Infrequent Access objects.
+const CLASS_COLUMN = `, (SELECT o.storage_class FROM storage_objects o WHERE o.id = si.storage_object_id) AS object_storage_class`;
+
 const SONG_METADATA_COLS = `COALESCE((SELECT group_concat(name, ', ') FROM (
          SELECT sar.name FROM song_artists sa
          JOIN artists sar ON sar.id = sa.artist_id
@@ -490,7 +493,7 @@ export function createQueries(db: D1Database) {
     },
 
     // Song Instances
-    async getSongInstances(masterId: string): Promise<SongInstance[]> {
+    async getSongInstances(masterId: string, withClass = false): Promise<SongInstance[]> {
       const result = await db.prepare(
         // instances[0]` default already lands on the R2 copy when present
         // (Worker binding fast path + R2 presign eligible). Within the same
@@ -499,7 +502,7 @@ export function createQueries(db: D1Database) {
         // format/maxBitRate overrides.
         `SELECT si.*,
                 (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(path) END FROM storage_entries
-                 WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS logical_path
+                 WHERE instance_id = si.id AND kind = 'file' AND source_id <> 'r2-trash') AS logical_path${withClass ? CLASS_COLUMN : ""}
          FROM song_instances si
          WHERE master_id = ? AND missing = 0
          ORDER BY
@@ -509,8 +512,8 @@ export function createQueries(db: D1Database) {
       return result.results;
     },
 
-    async getSongInstance(id: string): Promise<SongInstance | null> {
-      return db.prepare("SELECT * FROM song_instances WHERE id = ?").bind(id).first<SongInstance>();
+    async getSongInstance(id: string, withClass = false): Promise<SongInstance | null> {
+      return db.prepare(`SELECT si.*${withClass ? CLASS_COLUMN : ""} FROM song_instances si WHERE si.id = ?`).bind(id).first<SongInstance>();
     },
 
     // Search — empty query matches everything (Navidrome-compatible full listing)
