@@ -567,7 +567,10 @@ CREATE TABLE IF NOT EXISTS storage_objects (
   etag TEXT,
   last_modified INTEGER,
   created_at INTEGER DEFAULT (unixepoch()),
-  updated_at INTEGER DEFAULT (unixepoch())
+  updated_at INTEGER DEFAULT (unixepoch()),
+  storage_class TEXT NOT NULL DEFAULT 'Standard' CHECK (storage_class IN ('Standard', 'InfrequentAccess')),
+  class_changed_at INTEGER,
+  class_play_snapshot INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS storage_entries (
@@ -595,6 +598,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_entries_source_path
   ON storage_entries(source_id, path);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_objects_legacy_key
   ON storage_objects(legacy_key) WHERE legacy_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_storage_objects_class ON storage_objects(storage_class) WHERE storage_class <> 'Standard';
 CREATE INDEX IF NOT EXISTS idx_storage_entries_parent ON storage_entries(parent_id);
 CREATE INDEX IF NOT EXISTS idx_storage_entries_object ON storage_entries(object_id);
 CREATE INDEX IF NOT EXISTS idx_storage_entries_instance ON storage_entries(instance_id);

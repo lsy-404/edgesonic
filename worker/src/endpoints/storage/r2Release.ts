@@ -19,10 +19,8 @@ import {
   MANUAL_DEADLINE_MS, findEligibleTarget, getR2ReleaseConfig, getR2ReleaseLastRun,
   parseR2ReleaseConfig, previewR2Release, runAndRecordR2Release, saveR2ReleaseConfig,
 } from "../../utils/r2Release";
+import { r2MonthlyStorageUsd } from "../../../../shared/r2Pricing";
 import type { User } from "../../types/entities";
-
-const R2_STANDARD_USD_PER_GB_MONTH = 0.0185;
-const GB = 1024 ** 3;
 
 export const r2ReleaseRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
@@ -42,7 +40,7 @@ r2ReleaseRoutes.post("/sources/r2Release", permissionMiddleware("manage_sources"
 
 r2ReleaseRoutes.get("/sources/r2Release/preview", permissionMiddleware("manage_sources"), async (c) => {
   const { count, bytes } = await previewR2Release(c.env, await getR2ReleaseConfig(c.env));
-  return c.json({ ok: true, count, bytes, monthlySavingUsd: (bytes / GB) * R2_STANDARD_USD_PER_GB_MONTH });
+  return c.json({ ok: true, count, bytes, monthlySavingUsd: r2MonthlyStorageUsd(bytes, 0) });
 });
 
 r2ReleaseRoutes.post("/sources/r2Release/run", permissionMiddleware("manage_sources"), async (c) => {

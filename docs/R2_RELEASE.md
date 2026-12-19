@@ -120,6 +120,9 @@ Do not apply both to the same objects. A file the rule has moved to IA costs a
 retrieval fee when the release job reads it, and deleting an IA object inside
 its 30 days still bills the remaining days. Pick one: IA when simplicity matters
 more than the lower price, release when R2 should hold only played tracks.
+To choose the class by play frequency instead of age, see
+[R2_STORAGE_CLASS.md](R2_STORAGE_CLASS.md); combine it with release only with a
+larger release `idleDays`.
 
 ## Limits
 

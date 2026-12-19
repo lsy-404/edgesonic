@@ -981,11 +981,12 @@
       "r2Files": "R2 File Storage",
       "r2CoversStorage": "R2 Cover Storage",
       "r2Total": "R2 Total Usage",
+      "r2Ia": "of which Infrequent Access",
       "freeAlloc": "Free Tier Allocation",
       "billable": "Billable Usage",
       "monthlyCost": "Estimated Monthly Cost",
       "freeWithin": "0 GB (within free tier)",
-      "rateNote": "Estimated at the Standard storage rate of ${rate}/GB-month, excluding operations. Infrequent Access objects ($0.01/GB-month, plus $0.01/GB retrieval) are not priced separately.",
+      "rateNote": "Estimated at the Standard storage rate of ${rate}/GB-month, Infrequent Access bytes at ${iaRate}/GB-month; operations and retrieval are not included.",
       "rateChange": "Standard storage moves to $0.0185/GB-month on 2027-03-15; subscriptions started on or after 2027-01-01 pay it from the start.",
       "save": "Save"
     },
@@ -1942,6 +1943,24 @@
       "runFailed": "R2 release did not run",
       "previewResult": "{count} files, {size} would be released; saves about ${cost} per month in R2 storage (before the daily limit)",
       "lastRun": "Last run {time}: {released} files, {size} released, {failed} kept in R2 after errors"
+    },
+    "r2StorageClass": {
+      "title": "R2 storage class",
+      "hint": "Rewrites originals nobody has played for a while to Infrequent Access ($0.01/GB-month, $0.01/GB per read) and returns them to Standard when they are played again. Starred songs stay in Standard. Each rewrite is billed as an R2 read and write, and Infrequent Access has a 30-day minimum.",
+      "enabled": "Choose storage class daily",
+      "idleDays": "Idle for at least (days)",
+      "promotePlays": "Plays to return to Standard",
+      "dailyLimitMb": "Daily limit (MB)",
+      "refresh": "Preview",
+      "runNow": "Run now",
+      "running": "Rewriting…",
+      "saved": "R2 storage class settings saved",
+      "saveFailed": "Could not save R2 storage class settings",
+      "previewFailed": "Could not load the preview",
+      "runDone": "Moved {demoted} to Infrequent Access and {promoted} to Standard, {failed} failed",
+      "runFailed": "R2 storage class did not run",
+      "previewResult": "Standard {standardCount} files ({standardSize}), Infrequent Access {iaCount} files ({iaSize}). Next run: {demoteCount} files ({demoteSize}) to Infrequent Access, {promoteCount} files ({promoteSize}) to Standard; saves about ${cost} per month (before the daily limit)",
+      "lastRun": "Last run {time}: {demoted} to Infrequent Access, {promoted} to Standard, {size} rewritten, {failed} failed"
     },
     "scanStatus": {
       "idle": "Scan",

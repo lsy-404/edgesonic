@@ -10,6 +10,7 @@ import { canRebuildLibraryStats, type LibraryStatsResponse } from "../lib/librar
 import Icon from "../components/Icon.vue";
 import { normalizeForMatch } from "../lib/trackMatch";
 import { FluentSwitch } from "@platform-kit/fluent/vue";
+import { R2_IA_USD_PER_GB_MONTH, R2_STANDARD_RATES, r2StandardPricePerGb } from "../../../shared/r2Pricing";
 
 const { t, locale } = useI18n();
 const { isSuperAdmin, isAdmin, isUser, isGuest, hasPerm, username: currentUsername, edgesonicPost, edgesonicFetch, storagePost, rescanSongs, md5, signedParams, restUrl } = useAuth();
@@ -89,23 +90,20 @@ async function runLegacyR2Migration() {
 }
 
 interface StorageRow { source_type: string; count: number; bytes: number }
-interface StorageStats { breakdown: StorageRow[]; r2CoverCount: number; r2CoverBytes: number; freeAllocationGb: number }
+interface StorageStats { breakdown: StorageRow[]; r2CoverCount: number; r2CoverBytes: number; r2IaBytes: number; freeAllocationGb: number }
 const storageStats = ref<StorageStats | null>(null);
 const storageLoading = ref(false);
 const freeAllocInput = ref(10);
 const freeAllocSaving = ref(false);
-const R2_STANDARD_RATES: { from: number; perGb: number }[] = [
-  { from: Date.UTC(2027, 2, 15), perGb: 0.0185 },
-  { from: 0, perGb: 0.015 },
-];
 const R2_RATE_CHANGE_AT = R2_STANDARD_RATES[0].from;
-const r2PricePerGb = computed(() => R2_STANDARD_RATES.find((r) => Date.now() >= r.from)!.perGb);
+const r2PricePerGb = computed(() => r2StandardPricePerGb());
 const r2RateChangePending = Date.now() < R2_RATE_CHANGE_AT;
 const r2Row = computed(() => storageStats.value?.breakdown.find((r) => r.source_type === "r2") ?? { source_type: "r2", count: 0, bytes: 0 });
 const r2TotalBytes = computed(() => r2Row.value.bytes + (storageStats.value?.r2CoverBytes ?? 0));
 const r2Gb = computed(() => r2TotalBytes.value / 1024 ** 3);
-const billableGb = computed(() => Math.max(0, r2Gb.value - freeAllocInput.value));
-const monthlyCost = computed(() => billableGb.value * r2PricePerGb.value);
+const r2IaBytes = computed(() => Math.min(storageStats.value?.r2IaBytes ?? 0, r2TotalBytes.value));
+const billableGb = computed(() => Math.max(0, (r2TotalBytes.value - r2IaBytes.value) / 1024 ** 3 - freeAllocInput.value));
+const monthlyCost = computed(() => billableGb.value * r2PricePerGb.value + (r2IaBytes.value / 1024 ** 3) * R2_IA_USD_PER_GB_MONTH);
 
 async function loadStorageStats() {
   storageLoading.value = true;
@@ -113,7 +111,7 @@ async function loadStorageStats() {
     const text = await edgesonicFetch("stats/storage");
     const data = JSON.parse(text) as { ok?: boolean } & Partial<StorageStats>;
     if (data.ok) {
-      storageStats.value = { breakdown: data.breakdown ?? [], r2CoverCount: data.r2CoverCount ?? 0, r2CoverBytes: data.r2CoverBytes ?? 0, freeAllocationGb: data.freeAllocationGb ?? 10 };
+      storageStats.value = { breakdown: data.breakdown ?? [], r2CoverCount: data.r2CoverCount ?? 0, r2CoverBytes: data.r2CoverBytes ?? 0, r2IaBytes: data.r2IaBytes ?? 0, freeAllocationGb: data.freeAllocationGb ?? 10 };
       freeAllocInput.value = storageStats.value.freeAllocationGb;
     }
   } catch { /* */ } finally { storageLoading.value = false; }
@@ -2005,6 +2003,7 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
             <div class="cost-row"><span class="cost-label">{{ t("tools.storage.r2Files") }}</span><span class="cost-value">{{ fmtBytes(r2Row.bytes) }}</span></div>
             <div class="cost-row"><span class="cost-label">{{ t("tools.storage.r2CoversStorage") }}</span><span class="cost-value">{{ fmtBytes(storageStats.r2CoverBytes ?? 0) }}</span></div>
             <div class="cost-row"><span class="cost-label">{{ t("tools.storage.r2Total") }}</span><span class="cost-value" style="font-weight:600">{{ fmtBytes(r2TotalBytes) }}</span></div>
+            <div class="cost-row"><span class="cost-label">{{ t("tools.storage.r2Ia") }}</span><span class="cost-value">{{ fmtBytes(r2IaBytes) }}</span></div>
             <div class="cost-row cost-row-input">
               <label class="cost-label">{{ t("tools.storage.freeAlloc") }}</label>
               <div class="free-alloc-input-row">
@@ -2015,7 +2014,7 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
             </div>
             <div class="cost-row"><span class="cost-label">{{ t("tools.storage.billable") }}</span><span class="cost-value">{{ billableGb <= 0 ? t("tools.storage.freeWithin") : `${billableGb.toFixed(3)} GB` }}</span></div>
             <div class="cost-row cost-total-row"><span class="cost-label">{{ t("tools.storage.monthlyCost") }}</span><span class="cost-value cost-total">{{ monthlyCost <= 0 ? '$0.00' : `$${monthlyCost.toFixed(4)}` }}</span></div>
-            <p class="feature-desc">{{ t("tools.storage.rateNote", { rate: r2PricePerGb }) }}<template v-if="r2RateChangePending"> {{ t("tools.storage.rateChange") }}</template></p>
+            <p class="feature-desc">{{ t("tools.storage.rateNote", { rate: r2PricePerGb, iaRate: R2_IA_USD_PER_GB_MONTH }) }}<template v-if="r2RateChangePending"> {{ t("tools.storage.rateChange") }}</template></p>
           </div>
         </template>
         <div v-else class="storage-loading muted">{{ t("tools.storage.noData") }}</div>

@@ -17,6 +17,7 @@
 import { Hono } from "hono";
 import { sourcesRoutes } from "./sources";
 import { r2ReleaseRoutes } from "./r2Release";
+import { r2StorageClassRoutes } from "./r2StorageClass";
 import { filesRoutes } from "./files";
 import { browseRoutes } from "./browse";
 import { scanRoutes } from "./scan";
@@ -26,6 +27,7 @@ export const storageRoutes = new Hono();
 
 storageRoutes.route("/", sourcesRoutes);
 storageRoutes.route("/", r2ReleaseRoutes);
+storageRoutes.route("/", r2StorageClassRoutes);
 storageRoutes.route("/", filesRoutes);
 storageRoutes.route("/", browseRoutes);
 storageRoutes.route("/", scanRoutes);
