@@ -107,20 +107,28 @@ for (const rel of await walk(dist)) {
 }
 await fs.writeFile(path.join(stage, "assets-manifest.json"), `${JSON.stringify(assetManifest, null, 2)}\n`);
 
-const patchSource = path.join(root, "worker/updates", `${tag}.sql`);
-let dbPatch = null;
-try {
-  const patch = await fs.readFile(patchSource);
-  await fs.mkdir(path.join(stage, "db"), { recursive: true });
-  await fs.writeFile(path.join(stage, "db/patch.sql"), patch);
-  dbPatch = {
-    id: tag,
-    path: "db/patch.sql",
-    sha256: sha256(patch),
-  };
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
+// Ship every release patch up to this version; the updater applies those newer than the running one.
+const versionParts = (name) => name.replace(/^v/, "").split(".").map(Number);
+const compareVersions = (a, b) => {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
+const releaseVersion = version.replace(/^v/, "").replace(/[-+].*$/, "");
+const patchNames = (await fs.readdir(path.join(root, "worker/updates")))
+  .filter((name) => /^v\d+\.\d+\.\d+\.sql$/.test(name))
+  .map((name) => name.slice(0, -".sql".length))
+  .filter((id) => compareVersions(id, releaseVersion) <= 0)
+  .sort(compareVersions);
+await fs.mkdir(path.join(stage, "db"), { recursive: true });
+const dbPatches = [];
+for (const id of patchNames) {
+  const patch = await fs.readFile(path.join(root, "worker/updates", `${id}.sql`));
+  await fs.writeFile(path.join(stage, "db", `${id}.sql`), patch);
+  dbPatches.push({ id, path: `db/${id}.sql`, sha256: sha256(patch) });
 }
+const ownPatch = dbPatches.find((patch) => patch.id === tag) ?? null;
+if (ownPatch) await fs.copyFile(path.join(stage, ownPatch.path), path.join(stage, "db/patch.sql"));
+const dbPatch = ownPatch ? { ...ownPatch, path: "db/patch.sql" } : null;
 
 const archive = path.join(path.dirname(stage), "edgesonic-update.tar.gz");
 const tarResult = spawnSync(
@@ -145,6 +153,7 @@ const manifest = {
   compatibilityDate: "2025-05-24",
   compatibilityFlags: ["nodejs_compat"],
   dbPatch,
+  dbPatches,
 };
 await fs.writeFile(
   path.join(path.dirname(stage), "edgesonic-update-manifest.json"),

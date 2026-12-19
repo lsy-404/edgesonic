@@ -50,11 +50,14 @@ export interface UpdateManifest {
   assetsManifest: string;
   compatibilityDate?: string;
   compatibilityFlags?: string[];
-  dbPatch?: {
-    id: string;
-    path: string;
-    sha256: string;
-  } | null;
+  dbPatch?: DbPatch | null;
+  dbPatches?: DbPatch[];
+}
+
+interface DbPatch {
+  id: string;
+  path: string;
+  sha256: string;
 }
 
 export interface UpdateState {
@@ -459,10 +462,18 @@ async function updateState(db: D1Database, operationId: string, status: string, 
     .bind(status, versionId, error, Math.floor(Date.now() / 1000), operationId).run();
 }
 
-async function applyPatch(db: D1Database, manifest: UpdateManifest, files: Map<string, Uint8Array>): Promise<boolean> {
-  const patch = manifest.dbPatch;
-  if (!patch) return false;
-  if (patch.path !== "db/patch.sql") throw new UpdateError("Unsupported database patch path", 400);
+// Every patch newer than the running version is applied in release order, so skipped releases still migrate.
+async function applyPatches(db: D1Database, manifest: UpdateManifest, files: Map<string, Uint8Array>, current: Semver): Promise<boolean> {
+  const patches = (manifest.dbPatches ?? (manifest.dbPatch ? [manifest.dbPatch] : []))
+    .map((patch) => ({ patch, version: parseSemver(patch.id) }))
+    .filter((entry): entry is { patch: DbPatch; version: Semver } => !!entry.version && compareSemver(entry.version, current) > 0)
+    .sort((a, b) => compareSemver(a.version, b.version));
+  let applied = false;
+  for (const { patch } of patches) applied = await applyPatch(db, manifest, files, patch) || applied;
+  return applied;
+}
+
+async function applyPatch(db: D1Database, manifest: UpdateManifest, files: Map<string, Uint8Array>, patch: DbPatch): Promise<boolean> {
   const bytes = files.get(patch.path);
   if (!bytes || bytes.byteLength > MAX_PATCH_BYTES) throw new UpdateError("Database patch is missing or too large", 400);
   const digest = await sha256(bytes);
@@ -552,11 +563,14 @@ async function manifestForRelease(release: GithubRelease): Promise<{ manifest: U
   if (typeof manifest.artifactSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(manifest.artifactSha256)) {
     throw new UpdateError("Update manifest has no valid artifact checksum", 400);
   }
-  if (manifest.dbPatch && (
-    typeof manifest.dbPatch.id !== "string" ||
-    manifest.dbPatch.path !== "db/patch.sql" ||
-    typeof manifest.dbPatch.sha256 !== "string" ||
-    !/^[0-9a-f]{64}$/i.test(manifest.dbPatch.sha256)
+  const patches = manifest.dbPatches ?? (manifest.dbPatch ? [manifest.dbPatch] : []);
+  if (!Array.isArray(patches) || patches.some((patch) =>
+    typeof patch?.id !== "string" ||
+    !parseSemver(patch.id) ||
+    typeof patch.path !== "string" ||
+    !/^db\/(patch|v\d+\.\d+\.\d+)\.sql$/.test(patch.path) ||
+    typeof patch.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(patch.sha256)
   )) {
     throw new UpdateError("Update manifest has an invalid database patch", 400);
   }
@@ -615,7 +629,7 @@ export async function executeUpdate(
     previousVersionId = await readActiveVersionId(token, accountId, script);
     const crons = await readCrons(token, accountId, script);
     await updateState(env.DB, operationId, "patching");
-    const patchApplied = await applyPatch(env.DB, manifest, files);
+    const patchApplied = await applyPatches(env.DB, manifest, files, current);
 
     await updateState(env.DB, operationId, "uploading");
     const assetJwt = await uploadAssets(token, accountId, script, files, assets);
