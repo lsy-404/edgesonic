@@ -7,7 +7,7 @@ import Icon from "./Icon.vue";
 import { FluentButton, FluentSelect } from "@platform-kit/fluent/vue";
 
 const props = defineProps<{ isSuperAdmin: boolean; canManageUsers: boolean }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { getMessages, markMessageRead, dismissMessage, sendUserMessage } = useAuth();
 
 const messages = ref<UserMessage[]>([]);
@@ -28,6 +28,10 @@ function timestamp(message: UserMessage): number {
 }
 
 const visibleOfficialMessages = computed(() => props.isSuperAdmin ? officialMessages.value : []);
+function messageText(message: UserMessage): { title: string; bodyHtml: string } {
+  return message.localized?.[locale.value] ?? { title: message.title, bodyHtml: message.bodyHtml };
+}
+
 function isPinned(message: UserMessage): boolean {
   return message.source === "official" && message.kind === "warning";
 }
@@ -224,8 +228,8 @@ onBeforeUnmount(() => {
               <span v-if="isPinned(message)" class="message-card-pin">{{ t('messages.pinned') }}</span>
               <time v-if="formatDate(message.createdAt)" :datetime="message.createdAt">{{ formatDate(message.createdAt) }}</time>
             </div>
-            <h3>{{ message.title }}</h3>
-            <div class="message-body" v-html="message.bodyHtml"></div>
+            <h3>{{ messageText(message).title }}</h3>
+            <div class="message-body" v-html="messageText(message).bodyHtml"></div>
             <footer class="message-card-actions">
               <span v-if="message.source === 'official'" class="message-card-source">{{ t('messages.official') }}</span>
               <span v-else class="message-card-source">{{ t('messages.service') }}</span>
@@ -242,15 +246,14 @@ onBeforeUnmount(() => {
     <div v-if="modalMessage && !panelOpen" class="message-center-backdrop message-center-modal-backdrop" @click.self="acknowledgeModal">
       <section
         class="card message-modal"
-        :class="`message-modal-${messageKind(modalMessage)}`"
         role="alertdialog"
         aria-modal="true"
-        :aria-label="modalMessage.title"
+        :aria-label="messageText(modalMessage).title"
         @keydown.esc="acknowledgeModal"
       >
         <span class="message-modal-kind"><Icon :name="messageKind(modalMessage) === 'warning' || messageKind(modalMessage) === 'error' ? 'warn' : 'info'" /> {{ t(`messages.kinds.${messageKind(modalMessage)}`) }}</span>
-        <h2>{{ modalMessage.title }}</h2>
-        <div class="message-body" v-html="modalMessage.bodyHtml"></div>
+        <h2>{{ messageText(modalMessage).title }}</h2>
+        <div class="message-body" v-html="messageText(modalMessage).bodyHtml"></div>
         <div class="message-modal-actions">
           <FluentButton tone="primary" type="button" class="btn-primary" @click="acknowledgeModal">{{ t('messages.acknowledge') }}</FluentButton>
         </div>
@@ -298,8 +301,8 @@ onBeforeUnmount(() => {
 .message-card { padding: 0.95rem; border: 1px solid var(--color-border-subtle); border-left: 3px solid var(--color-accent-primary); border-radius: 0.45rem; background: color-mix(in srgb, var(--color-bg-primary) 42%, transparent); }
 .message-card-unread { border-color: var(--color-accent-primary); }
 .message-card-notice { border-left-color: var(--color-accent-primary); }
-.message-card-warning, .message-modal-warning { border-left-color: #e5a93d; }
-.message-card-error, .message-modal-error { border-left-color: var(--color-danger, #e66); }
+.message-card-warning { border-left-color: #e5a93d; }
+.message-card-error { border-left-color: var(--color-danger, #e66); }
 .message-card-heading, .message-card-actions { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
 .message-card-heading { margin-bottom: 0.45rem; color: var(--color-text-muted); font-size: var(--fs-xs); }
 .message-card-pinned { border-color: #e5a93d; }
@@ -317,7 +320,7 @@ onBeforeUnmount(() => {
 .message-body :deep(pre code) { padding: 0; background: transparent; }
 .message-card-actions { margin-top: 0.85rem; }
 .message-card-source { color: var(--color-text-muted); font-size: var(--fs-xs); }
-.message-modal { max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain; width: min(460px, 100%); padding: 1.25rem; border-left: 4px solid var(--color-accent-primary); }
+.message-modal { max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain; width: min(460px, 100%); padding: 1.25rem; }
 .message-modal-kind { display: inline-flex; align-items: center; gap: 0.35rem; margin-bottom: 0.75rem; color: var(--color-accent-primary); font-size: var(--fs-xs); }
 .message-modal-actions { display: flex; justify-content: flex-end; margin-top: 1.2rem; }
 @media (max-width: 720px) { .message-center-panel { width: 100vw; padding: max(1rem, env(safe-area-inset-top, 0px)) 1rem max(1rem, env(safe-area-inset-bottom, 0px)); border-left: 0; } .message-card-actions { align-items: flex-start; flex-direction: column; } .message-compose-options { grid-template-columns: 1fr; } .message-card-buttons, .message-compose-options button { width: 100%; justify-content: flex-end; } }
