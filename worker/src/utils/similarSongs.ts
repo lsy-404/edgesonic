@@ -43,21 +43,31 @@ export async function findLocalSimilarSongs(db: D1Database, user: string, seed: 
   const sameAlbum = "(? <> '' AND sm.album_id = ?)";
   const sameGenre = "(? <> '' AND LOWER(TRIM(COALESCE(sm.genre, al.genre))) = LOWER(?))";
   const matchValues = [artist, artist, artist, album, album, genre, genre];
-  const sql = `WITH ranked AS MATERIALIZED (
+  const candidateValues = [artist, artist, artist, artist, album, album, genre, genre, genre, genre];
+  // Each branch is one indexed lookup; the genre split mirrors COALESCE(sm.genre, al.genre).
+  const sql = `WITH candidates AS MATERIALIZED (
+    SELECT id FROM song_masters WHERE ? <> '' AND artist_id = ?
+    UNION SELECT song_id FROM song_artists WHERE ? <> '' AND artist_id = ?
+    UNION SELECT id FROM song_masters WHERE ? <> '' AND album_id = ?
+    UNION SELECT id FROM song_masters WHERE ? <> '' AND LOWER(TRIM(genre)) = LOWER(?)
+    UNION SELECT genre_song.id FROM albums genre_album
+      JOIN song_masters genre_song ON genre_song.album_id = genre_album.id AND genre_song.genre IS NULL
+      WHERE ? <> '' AND LOWER(TRIM(genre_album.genre)) = LOWER(?)
+    ), ranked AS MATERIALIZED (
     SELECT sm.id,
       (CASE WHEN ${sameArtist} THEN 8 ELSE 0 END + CASE WHEN ${sameAlbum} THEN 5 ELSE 0 END +
        CASE WHEN ${sameGenre} THEN 3 ELSE 0 END + CASE WHEN ? <> 0 AND ABS(COALESCE(al.year, 0) - ?) <= 3 THEN 1 ELSE 0 END +
        CASE WHEN an.starred = 1 THEN 1 ELSE 0 END + CASE WHEN an.rating >= 4 THEN 1 ELSE 0 END) AS similarity,
       RANDOM() AS tie
-    FROM song_masters sm
+    FROM candidates JOIN song_masters sm ON sm.id = candidates.id
     LEFT JOIN albums al ON al.id = sm.album_id
     LEFT JOIN annotations an ON an.user_id = ? AND an.item_type = 'song' AND an.item_id = sm.id
-    WHERE sm.id <> ? AND ${playable} AND (${sameArtist} OR ${sameAlbum} OR ${sameGenre})
+    WHERE sm.id <> ? AND ${playable}
     ORDER BY similarity DESC, tie LIMIT ?
     )
     SELECT ${SONG_SEARCH_ROW_COLS} FROM ranked JOIN song_masters sm ON sm.id = ranked.id
     ${SONG_ROW_JOINS} ORDER BY ranked.similarity DESC, ranked.tie`;
-  const result = await db.prepare(sql).bind(...matchValues, year, year, user, exclude, ...matchValues, limit).all<SongSearchRow>();
+  const result = await db.prepare(sql).bind(...candidateValues, ...matchValues, year, year, user, exclude, limit).all<SongSearchRow>();
   return result.results;
 }
 

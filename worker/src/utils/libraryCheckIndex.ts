@@ -20,7 +20,19 @@ function invalidate(name: string, change: string, songs: string) {
   END`;
 }
 
-async function ensureIndex(db: D1Database) {
+const indexReady = new WeakMap<D1Database, Promise<void>>();
+
+// The schema probe reads every sqlite_master row, so it runs once per isolate.
+function ensureIndex(db: D1Database): Promise<void> {
+  let ready = indexReady.get(db);
+  if (!ready) {
+    ready = applyIndex(db).catch((error) => { indexReady.delete(db); throw error; });
+    indexReady.set(db, ready);
+  }
+  return ready;
+}
+
+async function applyIndex(db: D1Database) {
   if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'check_dup_purge'").first()) return;
   const schema = [
     "CREATE TABLE IF NOT EXISTS library_check_snapshot (revision INTEGER PRIMARY KEY AUTOINCREMENT)",

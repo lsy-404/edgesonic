@@ -387,6 +387,7 @@ CREATE TABLE IF NOT EXISTS albums (
 CREATE INDEX IF NOT EXISTS idx_albums_name ON albums(name);
 CREATE INDEX IF NOT EXISTS idx_albums_created ON albums(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_albums_sort_name_id ON albums(sort_name, id);
+CREATE INDEX IF NOT EXISTS idx_albums_genre_key ON albums(LOWER(TRIM(genre)));
 
 CREATE TABLE IF NOT EXISTS album_display_groups (
   id TEXT PRIMARY KEY,
@@ -456,6 +457,7 @@ CREATE INDEX IF NOT EXISTS idx_songmasters_album_artist ON song_masters(album_ar
 CREATE INDEX IF NOT EXISTS idx_songmasters_title ON song_masters(title);
 CREATE INDEX IF NOT EXISTS idx_songmasters_sort_title_id ON song_masters(sort_title, id);
 CREATE INDEX IF NOT EXISTS idx_songmasters_created_id ON song_masters(created_at, id);
+CREATE INDEX IF NOT EXISTS idx_songmasters_genre_key ON song_masters(LOWER(TRIM(genre)));
 
 CREATE TABLE IF NOT EXISTS lyrics_search_documents (
   song_id TEXT PRIMARY KEY,

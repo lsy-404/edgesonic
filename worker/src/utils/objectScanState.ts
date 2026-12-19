@@ -44,54 +44,6 @@ const LEASE_SECONDS = 45;
 const MAX_FAILURES = 3;
 const SWEEP_ROWS = 256;
 const CLEANUP_ROWS = 512;
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS storage_scan_runs (
-    source_id TEXT PRIMARY KEY REFERENCES storage_sources(id) ON DELETE CASCADE,
-    job_id TEXT NOT NULL UNIQUE REFERENCES scan_jobs(id) ON DELETE CASCADE,
-    source_type TEXT NOT NULL CHECK (source_type IN ('r2', 's3')),
-    source_config TEXT NOT NULL,
-    etag_check INTEGER NOT NULL DEFAULT 1,
-    dispatch_metadata INTEGER NOT NULL DEFAULT 0,
-    phase TEXT NOT NULL DEFAULT 'listing'
-      CHECK (phase IN ('listing', 'audio', 'videos', 'cleanup')),
-    cursor TEXT,
-    initial_audio_rowid INTEGER NOT NULL DEFAULT 0,
-    initial_video_rowid INTEGER,
-    listing_had_items INTEGER NOT NULL DEFAULT 0,
-    lease_token TEXT,
-    lease_until INTEGER NOT NULL DEFAULT 0,
-    available_at INTEGER NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
-    error_message TEXT
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_storage_scan_ready ON storage_scan_runs(available_at, job_id)`,
-  `CREATE TABLE IF NOT EXISTS storage_scan_seen (
-    job_id TEXT NOT NULL REFERENCES storage_scan_runs(job_id) ON DELETE CASCADE,
-    storage_uri TEXT NOT NULL,
-    PRIMARY KEY (job_id, storage_uri)
-  ) WITHOUT ROWID`,
-  `CREATE INDEX IF NOT EXISTS idx_instances_scan_uri ON song_instances(source_id, storage_uri)`,
-];
-
-const schemaReady = new WeakMap<D1Database, Promise<void>>();
-
-async function applySchema(db: D1Database): Promise<void> {
-  if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_instances_scan_uri'").first()) return;
-  const [runs, ...dependentSchema] = SCHEMA;
-  await db.prepare(runs).run();
-  await db.batch(dependentSchema.map((sql) => db.prepare(sql)));
-}
-
-// The schema probe reads every sqlite_master row, so it runs once per isolate.
-function ensureSchema(db: D1Database): Promise<void> {
-  let ready = schemaReady.get(db);
-  if (!ready) {
-    ready = applySchema(db).catch((error) => { schemaReady.delete(db); throw error; });
-    schemaReady.set(db, ready);
-  }
-  return ready;
-}
-
 function sourceConfig(source: ObjectScanTarget): Array<string | null> {
   const mode = source.mode ?? "library";
   return source.type === "r2" ? [mode] : [mode, source.base_url, source.root_path, source.region];
@@ -103,7 +55,6 @@ export async function enqueueObjectScan(
   options: ObjectScanOptions,
   jobId = "sj-" + crypto.randomUUID().replace(/-/g, "").substring(0, 16),
 ): Promise<string | null> {
-  await ensureSchema(db);
   await db.batch([
     db.prepare(
       `INSERT INTO scan_jobs (id, source_id, status, total_items, scanned_items, started_at)
@@ -131,7 +82,6 @@ export async function enqueueObjectScan(
 
 export async function readyObjectScanJobs(db: D1Database, limit: number, jobIds?: string[]): Promise<string[]> {
   if (jobIds?.length === 0) return [];
-  await ensureSchema(db);
   const scope = jobIds ? "AND job_id IN (SELECT value FROM json_each(?))" : "";
   const rows = await db.prepare(
     `SELECT job_id FROM storage_scan_runs
@@ -142,7 +92,6 @@ export async function readyObjectScanJobs(db: D1Database, limit: number, jobIds?
 }
 
 export async function nextObjectScanAt(db: D1Database): Promise<number | null> {
-  await ensureSchema(db);
   const row = await db.prepare(
     "SELECT MIN(MAX(available_at, lease_until)) AS next_at FROM storage_scan_runs",
   ).first<{ next_at: number | null }>();
@@ -150,7 +99,6 @@ export async function nextObjectScanAt(db: D1Database): Promise<number | null> {
 }
 
 export async function leaseObjectScan(db: D1Database, jobId: string): Promise<ObjectScanRun | null> {
-  await ensureSchema(db);
   return db.prepare(
     `UPDATE storage_scan_runs SET lease_token = ?, lease_until = unixepoch() + ?
       WHERE job_id = ? AND available_at <= unixepoch() AND lease_until <= unixepoch()

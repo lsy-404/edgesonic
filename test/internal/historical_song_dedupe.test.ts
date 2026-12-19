@@ -63,6 +63,10 @@ function buildDb() {
     CREATE TABLE scrape_jobs (id TEXT PRIMARY KEY, song_master_id TEXT);
     CREATE TABLE clone_id_map (source_key TEXT, item_type TEXT, remote_id TEXT, local_id TEXT, updated_at INTEGER, PRIMARY KEY(source_key, item_type, remote_id));
     CREATE TABLE play_queues (user_id TEXT PRIMARY KEY, song_ids TEXT, current_id TEXT, updated_at INTEGER);
+    CREATE TABLE listening_history_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, song_id TEXT,
+      played_at INTEGER NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL
+    );
     CREATE TABLE transcode_jobs (id TEXT PRIMARY KEY, instance_id TEXT, output_instance_id TEXT);
     CREATE TABLE work_queue (
       id TEXT PRIMARY KEY, task_type TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL,

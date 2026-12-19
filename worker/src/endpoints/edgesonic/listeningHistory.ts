@@ -2,7 +2,6 @@
 import { Hono } from "hono";
 import { permissionMiddleware } from "../../auth";
 import type { User } from "../../types/entities";
-import { ensureListeningHistory } from "../../utils/listeningHistory";
 
 export const listeningHistoryRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
@@ -14,7 +13,6 @@ listeningHistoryRoutes.get("/listening-history", permissionMiddleware("browse"),
   const beforeTime = timeParam === undefined ? null : Number(timeParam);
   const beforeId = idParam === undefined ? null : Number(idParam);
   if ((beforeTime === null) !== (beforeId === null) || (beforeTime !== null && (!Number.isSafeInteger(beforeTime) || !Number.isSafeInteger(beforeId) || beforeId! < 1))) return c.json({ error: "Invalid cursor" }, 400);
-  await ensureListeningHistory(db);
   const now = Math.floor(Date.now() / 1000);
   const statements = [
     db.prepare("SELECT enabled FROM listening_history_settings WHERE username = ?").bind(username),
@@ -49,14 +47,12 @@ listeningHistoryRoutes.get("/listening-history", permissionMiddleware("browse"),
 listeningHistoryRoutes.post("/listening-history/settings", permissionMiddleware("edit_annotations"), async (c) => {
   const body = await c.req.json().catch(() => null) as { enabled?: unknown } | null;
   if (typeof body?.enabled !== "boolean") return c.json({ error: "Invalid setting" }, 400);
-  await ensureListeningHistory(c.env.DB);
   await c.env.DB.prepare(`INSERT INTO listening_history_settings (username, enabled) VALUES (?, ?)
     ON CONFLICT(username) DO UPDATE SET enabled = excluded.enabled, revision = listening_history_settings.revision + 1`).bind(c.get("user").username, body.enabled ? 1 : 0).run();
   return c.json({ ok: true, enabled: body.enabled });
 });
 
 listeningHistoryRoutes.post("/listening-history/clear", permissionMiddleware("edit_annotations"), async (c) => {
-  await ensureListeningHistory(c.env.DB);
   const username = c.get("user").username;
   const body = await c.req.json().catch(() => null) as { cutoff?: unknown } | null;
   if (body?.cutoff !== undefined && (!Number.isSafeInteger(body.cutoff) || (body.cutoff as number) < 0)) return c.json({ error: "Invalid cutoff" }, 400);

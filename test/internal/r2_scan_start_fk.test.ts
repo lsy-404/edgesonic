@@ -111,6 +111,20 @@ function buildDb(): DatabaseSync {
       missing INTEGER DEFAULT 0, created_at INTEGER, updated_at INTEGER
     );
     CREATE TABLE work_queue (id TEXT PRIMARY KEY);
+    CREATE TABLE storage_scan_runs (
+      source_id TEXT PRIMARY KEY REFERENCES storage_sources(id) ON DELETE CASCADE,
+      job_id TEXT NOT NULL UNIQUE REFERENCES scan_jobs(id) ON DELETE CASCADE,
+      source_type TEXT NOT NULL CHECK (source_type IN ('r2', 's3')), source_config TEXT NOT NULL,
+      etag_check INTEGER NOT NULL DEFAULT 1, dispatch_metadata INTEGER NOT NULL DEFAULT 0,
+      phase TEXT NOT NULL DEFAULT 'listing', cursor TEXT, initial_audio_rowid INTEGER NOT NULL DEFAULT 0,
+      initial_video_rowid INTEGER, listing_had_items INTEGER NOT NULL DEFAULT 0, lease_token TEXT,
+      lease_until INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0, error_message TEXT
+    );
+    CREATE TABLE storage_scan_seen (
+      job_id TEXT NOT NULL REFERENCES storage_scan_runs(job_id) ON DELETE CASCADE,
+      storage_uri TEXT NOT NULL, PRIMARY KEY (job_id, storage_uri)
+    ) WITHOUT ROWID;
     CREATE TABLE features (key TEXT PRIMARY KEY, value INTEGER);
     CREATE TABLE feature_strings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE user_permissions (

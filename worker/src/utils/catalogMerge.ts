@@ -7,7 +7,6 @@
 // physical instances themselves. Nothing here touches storage except
 // retireInstance, which callers invoke explicitly after a merge.
 
-import { ensureListeningHistory } from "./listeningHistory";
 import { getSourceCredentials } from "../adapters/index";
 import { r2KeyFromUri } from "./storageResolver";
 import { lockR2HardDelete, unlockR2HardDelete } from "./storageTrash";
@@ -204,7 +203,6 @@ export async function mergeSongMasters(
   const duplicates = ids.map((id) => masters.get(id)).filter((row): row is MergeableMaster => !!row);
   if (duplicates.length === 0) return { survivorId, mergedIds: [], touchedAlbumIds: [] };
 
-  await ensureListeningHistory(db);
   await rewritePlayQueues(db, duplicates.map((row) => row.id), survivorId, now);
   const statements = duplicates.flatMap((duplicate) => masterMergeStatements(db, survivorId, duplicate, now));
   for (const duplicate of duplicates) {

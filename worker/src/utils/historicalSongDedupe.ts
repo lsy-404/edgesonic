@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { ensureListeningHistory } from "./listeningHistory";
 import {
   chooseSurvivorMaster as chooseSurvivor,
   masterMergeStatements,
@@ -150,7 +149,6 @@ export async function previewHistoricalSongDedupe(db: D1Database): Promise<Histo
 
 export async function applyHistoricalSongDedupe(db: D1Database): Promise<HistoricalSongDedupePreview> {
   const preview = await previewHistoricalSongDedupe(db);
-  await ensureListeningHistory(db);
   const components = await loadComponents(db);
   const now = Math.floor(Date.now() / 1000);
   for (const component of components) {

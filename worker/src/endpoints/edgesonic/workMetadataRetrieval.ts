@@ -804,7 +804,9 @@ export async function recoverPendingRetrievalApplies(env: Env, limit = 20): Prom
   ).bind(RETRIEVAL_APPLY_PENDING, RETRIEVAL_APPLY_LEASE_SECONDS).run();
   const rows = (await env.DB.prepare(
     `SELECT id, payload, result_json FROM work_queue
-     WHERE status = 'completed' AND task_type = 'scrape' AND (error_message = ? OR error_message GLOB 'retrieval_apply:catalog:*')
+     WHERE status = 'completed' AND task_type = 'scrape'
+       AND error_message GLOB 'retrieval_apply:[cp]*'
+       AND (error_message = ? OR error_message GLOB 'retrieval_apply:catalog:*')
      ORDER BY heartbeat_at ASC LIMIT ?`,
   ).bind(RETRIEVAL_APPLY_PENDING, Math.max(1, Math.min(limit, 100))).all<{
     id: string; payload: string; result_json: string | null;
