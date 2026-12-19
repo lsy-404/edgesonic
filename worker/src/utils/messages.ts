@@ -20,7 +20,12 @@ export type UserMessage = {
   readAt: string | null;
   dismissedAt: string | null;
   bodyHtml: string;
+  localized: Record<string, { title: string; bodyHtml: string }>;
 };
+
+export const MESSAGE_LOCALES = ["en", "zh-CN"] as const;
+
+type MessageTranslations = Record<string, { title: string; body: string }>;
 
 type OfficialAnnouncement = {
   id: string;
@@ -28,7 +33,7 @@ type OfficialAnnouncement = {
   body: string;
   kind: MessageKind;
   presentation: MessagePresentation;
-  publishedAt?: string;
+  translations: MessageTranslations;
 };
 
 const OFFICIAL_ANNOUNCEMENTS_URL = `https://raw.githubusercontent.com/${GITHUB_REPO}/main/official-announcements.json`;
@@ -46,6 +51,7 @@ export async function ensureUserMessagesSchema(env: { DB: D1Database }): Promise
     title TEXT NOT NULL,
     body TEXT NOT NULL,
     dedupe_key TEXT,
+    translations TEXT,
     read_at INTEGER,
     dismissed_at INTEGER,
     created_at INTEGER NOT NULL
@@ -69,15 +75,35 @@ export async function createUserMessage(
     title: string;
     body: string;
     dedupeKey?: string;
+    translations?: MessageTranslations;
   },
 ): Promise<void> {
   await ensureUserMessagesSchema(env);
+  const translations = input.translations && Object.keys(input.translations).length ? JSON.stringify(input.translations) : null;
+  // Delivered announcements pick up later text edits; the WHERE skips the write when nothing changed.
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO user_messages (id, username, source, kind, presentation, title, body, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    `INSERT INTO user_messages (id, username, source, kind, presentation, title, body, dedupe_key, translations, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(username, dedupe_key) WHERE dedupe_key IS NOT NULL DO UPDATE SET
+       title = excluded.title, body = excluded.body, translations = excluded.translations
+     WHERE user_messages.title IS NOT excluded.title OR user_messages.body IS NOT excluded.body
+       OR user_messages.translations IS NOT excluded.translations`,
   ).bind(
     crypto.randomUUID(), input.username, input.source, input.kind, input.presentation,
-    input.title, input.body, input.dedupeKey || null, Math.floor(Date.now() / 1000),
+    input.title, input.body, input.dedupeKey || null, translations, Math.floor(Date.now() / 1000),
   ).run();
+}
+
+function parseTranslations(input: unknown): MessageTranslations {
+  const translations: MessageTranslations = {};
+  if (!input || typeof input !== "object") return translations;
+  for (const locale of MESSAGE_LOCALES) {
+    const value = (input as Record<string, unknown>)[locale] as Record<string, unknown> | undefined;
+    const title = typeof value?.title === "string" ? value.title.trim() : "";
+    const body = typeof value?.body === "string" ? value.body.trim() : "";
+    if (title && body && title.length <= 200 && body.length <= 4000) translations[locale] = { title, body };
+  }
+  return translations;
 }
 
 export async function ensureActivationExpiryMessage(
@@ -159,7 +185,10 @@ function parseAnnouncements(input: unknown): OfficialAnnouncement[] {
     const presentation = typeof value.presentation === "string" ? value.presentation : "inbox";
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id) || !title || !body || title.length > 200 || body.length > 4000) continue;
     if (!MESSAGE_KINDS.includes(kind as MessageKind) || !MESSAGE_PRESENTATIONS.includes(presentation as MessagePresentation)) continue;
-    accepted.push({ id, title, body, kind: kind as MessageKind, presentation: presentation as MessagePresentation });
+    accepted.push({
+      id, title, body, kind: kind as MessageKind, presentation: presentation as MessagePresentation,
+      translations: parseTranslations(value.translations),
+    });
   }
   return accepted;
 }
@@ -202,6 +231,7 @@ export async function ensureOfficialMessages(
     await createUserMessage(env, {
       username: user.username, source: "official", kind: announcement.kind, presentation: announcement.presentation,
       title: announcement.title, body: announcement.body, dedupeKey: `github-announcement:${announcement.id}`,
+      translations: announcement.translations,
     });
   }
   await markInstalledReleasesRead(env, user.username, running);
@@ -238,11 +268,13 @@ async function markInstalledReleasesRead(env: { DB: D1Database }, username: stri
 export async function listUserMessages(env: { DB: D1Database }, username: string): Promise<UserMessage[]> {
   await ensureUserMessagesSchema(env);
   const rows = await env.DB.prepare(
-    "SELECT id, source, kind, presentation, title, body, read_at, dismissed_at, created_at FROM user_messages WHERE username = ? AND dismissed_at IS NULL ORDER BY created_at DESC LIMIT 100",
+    "SELECT id, source, kind, presentation, title, body, translations, read_at, dismissed_at, created_at FROM user_messages WHERE username = ? AND dismissed_at IS NULL ORDER BY created_at DESC LIMIT 100",
   ).bind(username).all<{
     id: string; source: UserMessage["source"]; kind: MessageKind; presentation: MessagePresentation;
-    title: string; body: string; read_at: number | null; dismissed_at: number | null; created_at: number;
+    title: string; body: string; translations: string | null; read_at: number | null; dismissed_at: number | null; created_at: number;
   }>();
+  const render = (source: UserMessage["source"], body: string) =>
+    source === "official" ? renderOfficialMarkdown(body) : renderPlainText(body);
   return rows.results.map((row) => ({
     id: row.id, source: row.source, kind: row.kind, presentation: row.presentation,
     title: row.title,
@@ -250,6 +282,13 @@ export async function listUserMessages(env: { DB: D1Database }, username: string
     readAt: row.read_at === null ? null : new Date(row.read_at * 1000).toISOString(),
     dismissedAt: row.dismissed_at === null ? null : new Date(row.dismissed_at * 1000).toISOString(),
     createdAt: new Date(row.created_at * 1000).toISOString(),
-    bodyHtml: row.source === "official" ? renderOfficialMarkdown(row.body) : renderPlainText(row.body),
+    bodyHtml: render(row.source, row.body),
+    localized: Object.fromEntries(Object.entries(parseStoredTranslations(row.translations))
+      .map(([locale, text]) => [locale, { title: text.title, bodyHtml: render(row.source, text.body) }])),
   }));
+}
+
+function parseStoredTranslations(value: string | null): MessageTranslations {
+  if (!value) return {};
+  try { return parseTranslations(JSON.parse(value)); } catch { return {}; }
 }

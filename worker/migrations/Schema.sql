@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS user_messages (
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   dedupe_key TEXT,
+  translations TEXT,
   read_at INTEGER,
   dismissed_at INTEGER,
   created_at INTEGER NOT NULL,

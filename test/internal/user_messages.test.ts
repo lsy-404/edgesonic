@@ -46,7 +46,7 @@ function buildDb() {
     CREATE TABLE user_permissions (level INTEGER NOT NULL, permission TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (level, permission));
     CREATE TABLE user_messages (
       id TEXT PRIMARY KEY, username TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
-      presentation TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, dedupe_key TEXT,
+      presentation TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, dedupe_key TEXT, translations TEXT,
       read_at INTEGER, dismissed_at INTEGER, created_at INTEGER NOT NULL
     );
     CREATE UNIQUE INDEX idx_user_messages_dedupe ON user_messages(username, dedupe_key) WHERE dedupe_key IS NOT NULL;
