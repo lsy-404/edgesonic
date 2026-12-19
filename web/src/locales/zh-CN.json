@@ -28,6 +28,7 @@
     "openClients": "打开 Subsonic 客户端"
   },
   "messages": {
+    "pinned": "置顶",
     "title": "消息中心",
     "open": "打开消息中心",
     "refresh": "刷新消息",

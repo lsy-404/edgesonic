@@ -28,6 +28,7 @@
     "openClients": "Open Subsonic Clients"
   },
   "messages": {
+    "pinned": "Pinned",
     "title": "Messages",
     "open": "Open messages",
     "refresh": "Refresh messages",

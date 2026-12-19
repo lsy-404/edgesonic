@@ -28,8 +28,12 @@ function timestamp(message: UserMessage): number {
 }
 
 const visibleOfficialMessages = computed(() => props.isSuperAdmin ? officialMessages.value : []);
+function isPinned(message: UserMessage): boolean {
+  return message.source === "official" && message.kind === "warning";
+}
+
 const visibleMessages = computed(() => [...messages.value, ...visibleOfficialMessages.value]
-  .sort((a, b) => timestamp(b) - timestamp(a)));
+  .sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)) || timestamp(b) - timestamp(a)));
 const unreadCount = computed(() => visibleMessages.value.filter((message) => !message.readAt).length);
 const modalMessage = computed(() => visibleMessages.value.find((message) =>
   !message.readAt && message.presentation === "modal"));
@@ -213,10 +217,11 @@ onBeforeUnmount(() => {
             v-for="message in visibleMessages"
             :key="message.id"
             class="message-card"
-            :class="[`message-card-${messageKind(message)}`, { 'message-card-unread': !message.readAt }]"
+            :class="[`message-card-${messageKind(message)}`, { 'message-card-unread': !message.readAt, 'message-card-pinned': isPinned(message) }]"
           >
             <div class="message-card-heading">
               <span class="message-card-kind">{{ t(`messages.kinds.${messageKind(message)}`) }}</span>
+              <span v-if="isPinned(message)" class="message-card-pin">{{ t('messages.pinned') }}</span>
               <time v-if="formatDate(message.createdAt)" :datetime="message.createdAt">{{ formatDate(message.createdAt) }}</time>
             </div>
             <h3>{{ message.title }}</h3>
@@ -297,6 +302,8 @@ onBeforeUnmount(() => {
 .message-card-error, .message-modal-error { border-left-color: var(--color-danger, #e66); }
 .message-card-heading, .message-card-actions { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
 .message-card-heading { margin-bottom: 0.45rem; color: var(--color-text-muted); font-size: var(--fs-xs); }
+.message-card-pinned { border-color: #e5a93d; }
+.message-card-pin { margin-right: auto; color: #e5a93d; font-weight: 600; }
 .message-card-kind, .message-modal-kind { font-family: var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .message-card h3 { margin: 0; font-size: 0.98rem; }
 .message-body { margin: 0.55rem 0 0; color: var(--color-text-secondary); line-height: 1.55; overflow-wrap: anywhere; }
