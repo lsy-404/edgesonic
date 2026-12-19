@@ -75,6 +75,14 @@ INSERT OR IGNORE INTO feature_strings (key, value, description) VALUES ('media_c
 INSERT OR IGNORE INTO feature_strings (key, value, description) VALUES ('media_container_billing_day', '1', 'Media container billing cycle start day (UTC, 1–28)');
 INSERT OR IGNORE INTO library_stats_cache (id, artists, albums, songs, updated_at, dirty) VALUES (1, 0, 0, 0, NULL, 1);
 
+-- Identity authority cache, upload recovery and genre lookups
+CREATE TABLE IF NOT EXISTS access_authority ( subject TEXT PRIMARY KEY, allowed INTEGER NOT NULL, service_identity TEXT, expires_at INTEGER, event_ts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL );
+CREATE TABLE IF NOT EXISTS identity_event_jti ( jti TEXT PRIMARY KEY, seen_at INTEGER NOT NULL );
+CREATE INDEX IF NOT EXISTS idx_identity_event_jti_seen ON identity_event_jti(seen_at);
+CREATE INDEX IF NOT EXISTS idx_si_upload_recovery ON song_instances(created_at) WHERE tag_scanned = 0 AND missing = 0 AND source_type = 'original';
+CREATE INDEX IF NOT EXISTS idx_songmasters_genre_key ON song_masters(LOWER(TRIM(genre)));
+CREATE INDEX IF NOT EXISTS idx_albums_genre_key ON albums(LOWER(TRIM(genre)));
+
 -- Triggers
 CREATE TRIGGER IF NOT EXISTS trg_album_delete_invalidates_display_group
 BEFORE DELETE ON albums
