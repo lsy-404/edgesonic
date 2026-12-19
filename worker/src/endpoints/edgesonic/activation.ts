@@ -24,6 +24,7 @@ import { ensureActivationSchema } from "../../utils/schema_patch";
 import {
   resolveActivation, redeemCode, generateInviteCode, restampCredentials, type InviteCodeRow,
 } from "../../utils/activation";
+import { identityMessage, identityRoute, pushIdentityChange } from "../../utils/identityPush";
 import type { User } from "../../types/entities";
 
 export const activationRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -114,6 +115,15 @@ activationRoutes.post("/activation/set", async (c) => {
   }
 
   const status = mode === "until" ? "active_until" : mode;
+  const subject = await identityRoute(c.env, username);
+  if (subject) {
+    // The identity service writes the granted state; a revoke is not projected, so only that mirrors locally.
+    const pushed = await pushIdentityChange(c.env, subject, mode === "disabled"
+      ? { action: "revoke" }
+      : { action: "grant", serviceIdentity: target.level >= 2 ? "admin" : "user", expiresAt: until });
+    if (!pushed.ok) return c.json({ ok: false, error: identityMessage(pushed.error) }, pushed.error === "identity_unavailable" ? 503 : 409);
+    if (mode !== "disabled") return c.json({ ok: true });
+  }
   await db.prepare("UPDATE users SET activation_status = ?, activated_until = ?, updated_at = ? WHERE username = ?")
     .bind(status, until, Math.floor(Date.now() / 1000), username).run();
   // Issued clients follow the new horizon: extended, cut short, or expired.

@@ -31,6 +31,7 @@ import { hasPermission } from "../../utils/permissions";
 import { ensureNicknameColumn, ensureEmailColumns, ensureActivationSchema } from "../../utils/schema_patch";
 import { isDemoMode } from "../../utils/demoMode";
 import { normalizeEmail } from "../../utils/email";
+import { applyLevelChange, identityMessage } from "../../utils/identityPush";
 import type { User } from "../../types/entities";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -244,9 +245,10 @@ usersRoutes.post("/users/update", permissionMiddleware("manage_users"), async (c
         return c.json({ ok: false, error: "Must keep at least one superadmin" }, 400);
       }
     }
-    await db.prepare(
-      "UPDATE users SET level = ?, updated_at = ? WHERE username = ?"
-    ).bind(body.level, now, body.username).run();
+    const changed = await applyLevelChange(c.env, body.username, body.level, existingTarget?.level, now);
+    if (!changed.ok) {
+      return c.json({ ok: false, error: identityMessage(changed.error) }, changed.error === "identity_unavailable" ? 503 : 409);
+    }
   }
   if (body.enabled !== undefined) {
     // Constraint A — disabling a superadmin must leave at least one active.

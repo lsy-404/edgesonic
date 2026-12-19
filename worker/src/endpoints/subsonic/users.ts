@@ -33,6 +33,7 @@ import type { Context } from "hono";
 import { GUEST_USERNAME, permissionMiddleware, hashWebPassword, subsonicError } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { subsonicOK } from "../../utils/xml";
+import { applyLevelChange, identityMessage } from "../../utils/identityPush";
 import type { User } from "../../types/entities";
 
 export const subsonicUserRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -262,10 +263,8 @@ const updateUserHandler = async (c: C): Promise<Response> => {
         return c.text(subsonicError(0, "Must keep at least one superadmin"), 200, XML);
       }
     }
-    await db
-      .prepare("UPDATE users SET level = ?, updated_at = ? WHERE username = ?")
-      .bind(levelParam, now, username)
-      .run();
+    const changed = await applyLevelChange(c.env, username, levelParam, existingTarget?.level, now);
+    if (!changed.ok) return c.text(subsonicError(0, identityMessage(changed.error)), 200, XML);
   }
   if (enabledParam !== undefined) {
     const enabled = enabledParam === "true" || enabledParam === "1";

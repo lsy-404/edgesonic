@@ -26,7 +26,7 @@ import { hasPermission } from "./utils/permissions";
 import { resolveActivation, clampExpiryToActivation, clampTtlToActivation, isGuestAccessEnabled, type ActivationState } from "./utils/activation";
 import { ensureSubsonicMasterPasswordNoticeColumn } from "./utils/schema_patch";
 import { resolveSsoPolicy } from "./utils/ssoPolicy";
-import { authorizeServiceAccess } from "./utils/accessAuthority";
+import { authorizeAccess } from "./utils/identityAuthority";
 import { SERVER_TYPE, SERVER_VERSION } from "./utils/xml";
 import { isStudioRelayRoute, studioRelayContext } from "./studio/relay";
 import type { User } from "./types/entities";
@@ -685,7 +685,7 @@ export const authMiddleware = createMiddleware<{
         identity = mapping ? { subject: mapping.subject } : null;
       }
       if (!identity && c.env.ACCESS) return authFail(40, "Identity mapping is unavailable", 401);
-      const authorization = identity ? await authorizeServiceAccess(c.env.ACCESS, identity) : null;
+      const authorization = identity ? await authorizeAccess(c.env, identity) : null;
       if (!authorization && ssoPolicy.mode === "required") {
         return authFail(50, "Service authorization is unavailable", 503);
       }

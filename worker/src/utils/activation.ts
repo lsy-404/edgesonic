@@ -19,6 +19,7 @@
 
 import { getFeature, getFeatureString } from "./features";
 import { ensureActivationSchema } from "./schema_patch";
+import { identityMessage, identityRoute, pushIdentityChange, type GrantTerms, type PushEnv } from "./identityPush";
 
 export type ActivationStatus = "permanent" | "active_until" | "disabled";
 
@@ -34,7 +35,7 @@ export type ActivationUser = {
   activated_until?: number | null;
 };
 
-type ActivationEnv = { DB: D1Database };
+type ActivationEnv = Pick<PushEnv, "DB"> & Partial<PushEnv>;
 
 function asEnv(env: ActivationEnv): Env {
   return env as unknown as Env;
@@ -172,6 +173,8 @@ export async function redeemCode(env: ActivationEnv, username: string, code: str
   }
 
   const now = Math.floor(Date.now() / 1000);
+  const subject = await identityRoute(env as PushEnv, username);
+  if (subject) return redeemThroughIdentity(env as PushEnv, username, subject, row, now);
   let status: ActivationStatus;
   let until: number | null;
   if (row.kind === "permanent") {
@@ -204,6 +207,41 @@ export async function redeemCode(env: ActivationEnv, username: string, code: str
   // Clients issued under the previous horizon follow the account forward.
   await restampCredentials(env, username, { enabled: true, active: true, status, until });
   return { ok: true, status, until };
+}
+
+function inviteTerms(row: InviteCodeRow): GrantTerms {
+  if (row.kind === "permanent") return { validity: "permanent" };
+  if (row.kind === "duration") return { validity: "duration", durationDays: row.duration_days ?? 0 };
+  const windowEnd = row.window_end ?? 0;
+  return { validity: "window", windowStart: Math.min(row.window_start ?? 0, windowEnd - 1), windowEnd };
+}
+
+// The identity service owns the grant and projects activation_status,
+// activated_until and credential expiry; only the code's use is recorded here.
+async function redeemThroughIdentity(env: PushEnv, username: string, subject: string, row: InviteCodeRow, now: number): Promise<RedeemResult> {
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO invite_redemptions (code, username, redeemed_at) VALUES (?, ?, ?)").bind(row.code, username, now),
+      env.DB.prepare("UPDATE invite_codes SET used_count = used_count + 1 WHERE code = ? AND revoked = 0 AND used_count < max_uses").bind(row.code),
+    ]);
+  } catch (e) {
+    if (/UNIQUE|PRIMARY/i.test(e instanceof Error ? e.message : String(e))) {
+      return { ok: false, error: "Invite code already redeemed by this account" };
+    }
+    throw e;
+  }
+  const pushed = await pushIdentityChange(env, subject, { action: "redeem", serviceIdentity: "user", code: row.code, terms: inviteTerms(row) });
+  if (!pushed.ok) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM invite_redemptions WHERE code = ? AND username = ?").bind(row.code, username),
+      env.DB.prepare("UPDATE invite_codes SET used_count = MAX(used_count - 1, 0) WHERE code = ?").bind(row.code),
+    ]);
+    return { ok: false, error: identityMessage(pushed.error) };
+  }
+  const user = await env.DB.prepare("SELECT activation_status, activated_until FROM users WHERE username = ?")
+    .bind(username).first<{ activation_status: string | null; activated_until: number | null }>();
+  const status: ActivationStatus = user?.activation_status === "active_until" ? "active_until" : "permanent";
+  return { ok: true, status, until: status === "active_until" ? user?.activated_until ?? null : null };
 }
 
 // ============================================================================

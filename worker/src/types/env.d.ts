@@ -48,6 +48,10 @@ interface Env {
   SSO_USE_JARM?: string;
   SSO_USE_DPOP?: string;
   SSO_JAR_PRIVATE_JWK?: string;
+  // Worker secrets: PUSH_KEY authenticates pushes from the identity service,
+  // ID_INBOUND_KEY authenticates this Worker's pushes to it.
+  PUSH_KEY?: string;
+  ID_INBOUND_KEY?: string;
   // (pushed dynamically via /edgesonic/cf/setToken using the CF API itself,
   // not declared in wrangler.toml). Unset until the admin runs first-time
   // setup from the Settings page.

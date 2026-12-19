@@ -93,6 +93,7 @@ function buildDatabase(): DatabaseSync {
       created_at INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE
     );
+    CREATE TABLE access_authority (subject TEXT PRIMARY KEY, allowed INTEGER NOT NULL, service_identity TEXT, expires_at INTEGER, event_ts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
     CREATE TABLE oidc_identities (
       issuer TEXT NOT NULL,
       subject TEXT NOT NULL,
@@ -281,6 +282,7 @@ async function complete(
   cookie: string,
   callback = CALLBACK,
 ) {
+  await env.DB.prepare("DELETE FROM access_authority").run();
   return completeOidcAuthorization(
     env,
     `${callback}?code=provider-code&state=${encodeURIComponent(state)}`,

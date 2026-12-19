@@ -1,6 +1,6 @@
 import OAuthProvider, { AuthorizationError, type OAuthHelpers, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import { lookupUser, SESSION_COOKIE } from "../auth";
-import { authorizeServiceAccess } from "../utils/accessAuthority";
+import { authorizeAccess } from "../utils/identityAuthority";
 import { resolveActivation } from "../utils/activation";
 import { hasPermission } from "../utils/permissions";
 import { resolveSsoPolicy } from "../utils/ssoPolicy";
@@ -48,7 +48,7 @@ async function livePrincipal(env: Env, url: string, props: GrantProps, scopes: s
     if (!mapping) return null;
     identity = { subject: props.subject };
   }
-  const access = await authorizeServiceAccess(env.ACCESS, identity);
+  const access = await authorizeAccess(env, identity);
   if (policy.mode === "required" && !access) return null;
   if (access) user.accessGranted = true;
   else if (!(await resolveActivation(env, user)).active) return null;

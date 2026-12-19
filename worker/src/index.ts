@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import { handleIdentityEvent } from "./utils/identityEvents";
 import { Hono } from "hono";
 import { authMiddleware, subsonicError } from "./auth";
 import { replaceSubsonicServerVersion } from "./utils/xml";
@@ -99,6 +100,9 @@ app.route("/", webLoginRoutes);
 app.route("/", sharePublicRoutes);
 app.on("GET", ["/ktv", "/ktv/", "/ktv/index.html"], (c) => (c.env as Env).ASSETS.fetch(c.req.raw));
 app.route("/ktv", ktvPublicRoutes);
+
+// Pushed entitlement events authenticate with their own bearer key, not a user session.
+app.all("/identity/events", (c) => handleIdentityEvent(c.req.raw, c.env as Env));
 
 // OR application/x-www-form-urlencoded body. Merge any form body fields into
 // the URL query BEFORE auth & route handlers run, so all existing

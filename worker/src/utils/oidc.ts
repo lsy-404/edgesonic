@@ -31,7 +31,8 @@ import type { User } from "../types/entities";
 import { clampTtlToActivation, resolveActivation } from "./activation";
 import { ensureSsoSchema } from "./schema_patch";
 import { resolveSsoPolicy, type SsoEnvironment, type SsoPolicy } from "./ssoPolicy";
-import { authorizeServiceAccess, ServiceAccessError } from "./accessAuthority";
+import { ServiceAccessError } from "./accessAuthority";
+import { authorizeAccess } from "./identityAuthority";
 
 export const OIDC_TRANSACTION_COOKIE = "edgesonic_oidc_transaction";
 export const OIDC_TRANSACTION_TTL_SEC = 10 * 60;
@@ -728,7 +729,7 @@ export async function refreshOidcSession(
   if (!identity && env.ACCESS) throw new OidcFlowError("identity_not_mapped");
   let access;
   try {
-    access = await authorizeServiceAccess(env.ACCESS, identity ? { subject: identity.subject } : { username: user.username });
+    access = await authorizeAccess(env, identity ? { subject: identity.subject } : { username: user.username });
   } catch (error) {
     if (error instanceof ServiceAccessError) throw new OidcFlowError(error.code);
     throw error;
@@ -879,7 +880,7 @@ export async function completeOidcAuthorization(
 
   let access;
   try {
-    access = await callbackStage("service_access", () => authorizeServiceAccess(env.ACCESS, { subject: claims.sub }));
+    access = await callbackStage("service_access", () => authorizeAccess(env, { subject: claims.sub }));
   } catch (error) {
     if (error instanceof ServiceAccessError) throw new OidcFlowError(error.code);
     throw error;

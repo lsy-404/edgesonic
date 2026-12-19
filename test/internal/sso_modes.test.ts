@@ -78,6 +78,7 @@ function buildDatabase(): DatabaseSync {
     INSERT INTO sessions (id, username, token, auth_source, sso_issuer, expires_at)
       VALUES ('sso-session', 'alice', 'sso-token', 'sso', 'https://identity.example', unixepoch() + 3600);
     CREATE TABLE oidc_identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, username TEXT NOT NULL);
+    CREATE TABLE access_authority (subject TEXT PRIMARY KEY, allowed INTEGER NOT NULL, service_identity TEXT, expires_at INTEGER, event_ts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
     INSERT INTO oidc_identities (issuer, subject, username) VALUES ('https://identity.example', 'alice-subject', 'alice');
     INSERT INTO api_keys (api_key, username) VALUES ('alice-key', 'alice');
     INSERT INTO guest_tokens (token, created_by, expires_at, created_at) VALUES ('guest-delegation', 'alice', unixepoch() + 3600, unixepoch());
@@ -132,6 +133,7 @@ function makeApp(env: ReturnType<typeof configuredEnv>) {
 }
 
 async function request(app: ReturnType<typeof makeApp>, env: ReturnType<typeof configuredEnv>, path: string, cookie?: string) {
+  await env.DB.prepare("DELETE FROM access_authority").run();
   return app.fetch(new Request(`https://music.example${path}`, {
     headers: cookie ? { Cookie: `edgesonic_session=${cookie}` } : undefined,
   }), env);

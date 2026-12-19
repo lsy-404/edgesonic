@@ -16,6 +16,14 @@ bindings.
 | `CF_ACCOUNT_ID` | 054 | Cloudflare account id paired with `CF_API_TOKEN`. Also reused as the R2 account id for 091 presign. | Yes (set via Settings UI) |
 | `R2_ACCESS_KEY_ID` | 091 | R2 S3 access key for presigned URL signing. Pair with `R2_SECRET_ACCESS_KEY`. | Yes (to enable presign) |
 | `R2_SECRET_ACCESS_KEY` | 091 | R2 S3 secret key for presigned URL signing. | Yes (to enable presign) |
+| `PUSH_KEY` | - | Bearer key the identity service presents on `POST /identity/events`. | Yes (with the identity service) |
+| `ID_INBOUND_KEY` | - | Bearer key this Worker presents to the identity service's `/services/{appKey}/events`. | Yes (with the identity service) |
+
+Identity events: `PUSH_KEY` must equal the identity service's secret named by its
+push target's `key_secret`; `ID_INBOUND_KEY` is hashed into that target's
+`inbound_key_hash`. The receiver validates the token against `SSO_ISSUER` and
+`SSO_CLIENT_ID`. Local activation, code redemption and tier changes of accounts
+linked to the identity service are reported to it instead of written locally.
 
 ---
 
