@@ -1,5 +1,5 @@
 import { marked, Renderer } from "marked";
-import { GITHUB_API, GITHUB_REPO, compareSemver, parseSemver, type GithubRelease } from "../../../shared/autoupdate";
+import { GITHUB_API, GITHUB_REPO, compareSemver, parseSemver, type GithubRelease, type Semver } from "../../../shared/autoupdate";
 import { currentVersion } from "./autoupdate";
 import type { User } from "../types/entities";
 
@@ -204,6 +204,7 @@ export async function ensureOfficialMessages(
       title: announcement.title, body: announcement.body, dedupeKey: `github-announcement:${announcement.id}`,
     });
   }
+  await markInstalledReleasesRead(env, user.username, running);
   const releaseVersion = release?.tag_name ? parseSemver(release.tag_name) : null;
   if (!release || !releaseVersion || compareSemver(releaseVersion, running) <= 0) return;
   await createUserMessage(env, {
@@ -215,6 +216,23 @@ export async function ensureOfficialMessages(
     body: (release.body || `Release ${release.tag_name} is available on GitHub.`).slice(0, 4000),
     dedupeKey: `github-release:${release.tag_name}`,
   });
+}
+
+const RELEASE_KEY_PREFIX = "github-release:";
+
+async function markInstalledReleasesRead(env: { DB: D1Database }, username: string, running: Semver): Promise<void> {
+  // A range on dedupe_key keeps the lookup on idx_user_messages_dedupe; LIKE would not use it.
+  const unread = await env.DB.prepare(
+    "SELECT id, dedupe_key FROM user_messages WHERE username = ? AND dedupe_key >= ? AND dedupe_key < ? AND read_at IS NULL",
+  ).bind(username, RELEASE_KEY_PREFIX, "github-release;").all<{ id: string; dedupe_key: string }>();
+  const installed = (unread.results ?? []).filter((row) => {
+    const version = parseSemver(row.dedupe_key.slice(RELEASE_KEY_PREFIX.length));
+    return version !== null && compareSemver(version, running) <= 0;
+  });
+  if (installed.length === 0) return;
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.batch(installed.map((row) =>
+    env.DB.prepare("UPDATE user_messages SET read_at = ? WHERE id = ? AND read_at IS NULL").bind(now, row.id)));
 }
 
 export async function listUserMessages(env: { DB: D1Database }, username: string): Promise<UserMessage[]> {
