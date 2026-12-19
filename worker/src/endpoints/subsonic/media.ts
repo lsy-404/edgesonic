@@ -349,14 +349,14 @@ const streamHandler = async (c: Context) => {
     // (bandwidth-pool-throttled) WebDAV stream. Fire-and-forget; dedupe and
     // rollback live in utils/hotcache.ts. Runs before the presign 302 so the
     // copy also happens for clients that get redirected.
-    if (parsed.scheme === "webdav") {
-      // no flag check here anymore: hotCacheWebdav internally resolves
+    if (parsed.scheme === "webdav" || parsed.scheme === "s3") {
+      // no flag check here anymore: hotCacheRemote internally resolves
       // the source's cache_tier and no-ops (after one D1 lookup, inside the
       // waitUntil) when it's 'off'. Moving the decision there means one
       // source can opt in without a server-wide switch.
       try {
-        const { hotCacheWebdav } = await import("../../utils/hotcache");
-        hotCacheWebdav(env, selected, c.executionCtx as unknown as ExecutionContext<unknown>);
+        const { hotCacheRemote } = await import("../../utils/hotcache");
+        hotCacheRemote(env, selected, c.executionCtx as unknown as ExecutionContext<unknown>);
       } catch {
         // no ExecutionContext (tests) / import failure → play proceeds uncached
       }

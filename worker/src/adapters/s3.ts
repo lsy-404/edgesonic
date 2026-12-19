@@ -246,6 +246,7 @@ export function createS3Adapter(config: S3Config): StorageAdapter {
         contentType: resp.headers.get("Content-Type") || "application/octet-stream",
         acceptRanges: true,
         contentRange: resp.headers.get("Content-Range") ?? null,
+        etag: resp.headers.get("ETag")?.replace(/"/g, "") || null,
       };
     },
 

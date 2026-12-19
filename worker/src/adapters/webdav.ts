@@ -85,6 +85,7 @@ export function createWebDAVAdapter(
         contentType: resp.headers.get("Content-Type") || "application/octet-stream",
         acceptRanges: resp.headers.get("Accept-Ranges") === "bytes",
         contentRange: resp.headers.get("Content-Range"),
+        etag: resp.headers.get("ETag")?.replace(/"/g, "") || null,
       };
     },
 

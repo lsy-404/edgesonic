@@ -36,6 +36,7 @@ import { maybeRunArtistScrapeBackfill } from "./utils/artistScrapeBackfill";
 import { maybeRunPeerSync } from "./utils/peerSync";
 import { reapExpiredGuestTokens } from "./utils/guestTokenReaper";
 import { maybeRunCacheEviction } from "./utils/cacheEviction";
+import { maybeRunR2Release } from "./utils/r2Release";
 import { advanceLyricsSearchIndex } from "./utils/lyricsSearch";
 import { createMcpAuthHandler } from "./mcp/auth";
 import { libraryMcpDispatcher } from "./mcp/server";
@@ -281,6 +282,11 @@ export default {
     ctx.waitUntil(
       maybeRunCacheEviction(env, ctx).catch((e) => {
         console.error("scheduled maybeRunCacheEviction failed:", e);
+      }),
+    );
+    ctx.waitUntil(
+      maybeRunR2Release(env).catch((e) => {
+        console.error("scheduled maybeRunR2Release failed:", e);
       }),
     );
     ctx.waitUntil(

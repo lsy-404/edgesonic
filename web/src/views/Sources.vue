@@ -39,7 +39,7 @@ interface Source {
   mode: "library" | "sync_only";
   region: string;
   presignUsername: string;
-  // R2 hot-cache tier for this source's remote files (webdav only, today)
+  // R2 hot-cache tier for this source's remote files (webdav and s3)
   cacheTier: "off" | "standard" | "extended";
   cachedBytes: number;
   cacheBudgetBytes: number;
@@ -549,9 +549,62 @@ async function migratePasswords() {
   }
 }
 
+interface R2ReleaseConfig { enabled: boolean; targetSourceId: string; idleDays: number; minAgeDays: number; dailyLimitMb: number }
+interface R2ReleaseRun { ts?: number; released?: number; alreadyOnTarget?: number; failed?: number; bytes?: number; error?: string }
+
+const releaseConfig = ref<R2ReleaseConfig>({ enabled: false, targetSourceId: "", idleDays: 90, minAgeDays: 30, dailyLimitMb: 2048 });
+const releaseLastRun = ref<R2ReleaseRun | null>(null);
+const releasePreview = ref<{ count: number; bytes: number; monthlySavingUsd: number } | null>(null);
+const releaseBusy = ref<"" | "save" | "preview" | "run">("");
+
+const releaseTargets = computed(() => sources.value.filter((s) => (s.type === "s3" || s.type === "webdav") && s.enabled && s.mode === "library"));
+const releaseTarget = computed(() => releaseTargets.value.find((s) => s.id === releaseConfig.value.targetSourceId));
+
+async function loadRelease() {
+  if (!hasPerm("manage_sources")) return;
+  try {
+    const data = JSON.parse(await storageFetch("sources/r2Release"));
+    releaseConfig.value = data.config;
+    releaseLastRun.value = data.lastRun;
+  } catch { /* card stays at defaults */ }
+}
+
+async function saveRelease() {
+  releaseBusy.value = "save";
+  try {
+    const data = JSON.parse(await storagePost("sources/r2Release", releaseConfig.value));
+    if (!data.ok) throw new Error(data.error);
+    releasePreview.value = null;
+    showToast(t("sources.r2Release.saved"));
+  } catch { showToast(t("sources.r2Release.saveFailed"), "error"); }
+  releaseBusy.value = "";
+}
+
+async function previewRelease() {
+  releaseBusy.value = "preview";
+  try {
+    releasePreview.value = JSON.parse(await storageFetch("sources/r2Release/preview"));
+  } catch { showToast(t("sources.r2Release.previewFailed"), "error"); }
+  releaseBusy.value = "";
+}
+
+async function runRelease() {
+  releaseBusy.value = "run";
+  try {
+    const data = JSON.parse(await storagePost("sources/r2Release/run", {}));
+    if (!data.ok) throw new Error(data.error);
+    releaseLastRun.value = { ts: Math.floor(Date.now() / 1000), ...data.result };
+    releasePreview.value = null;
+    showToast(t("sources.r2Release.runDone", { count: data.result.released + data.result.alreadyOnTarget, failed: data.result.failed }));
+    void load();
+  } catch { showToast(t("sources.r2Release.runFailed"), "error"); }
+  releaseBusy.value = "";
+}
+
 onMounted(async () => {
   mounted = true;
   document.addEventListener("visibilitychange", handleVisibilityChange);
+  void loadRelease();
   await load();
   if (!mounted) return;
   await pollScanStatus();
@@ -618,8 +671,7 @@ onUnmounted(() => {
           <input v-model="form.presign_password" type="password" maxlength="256" class="form-input" style="margin-top:0.4rem" :placeholder="t('sources.presignPassword')" autocomplete="new-password" />
           <span class="field-hint">{{ t("sources.presignCredsHint") }}</span>
         </div>
-        <!-- cache tier selector (webdav only — the only scheme hotcache.ts caches today) -->
-        <div v-if="form.type === 'webdav'" class="form-group span-all">
+        <div v-if="form.type === 'webdav' || form.type === 's3'" class="form-group span-all">
           <label class="form-label">{{ t("sources.cacheTier.label") }}</label>
           <FluentSelect v-model="form.cache_tier" class="form-select" :aria-label="t('sources.cacheTier.label')" :options="[{ value: 'off', label: t('sources.cacheTier.off') }, { value: 'standard', label: t('sources.cacheTier.standard') }, { value: 'extended', label: t('sources.cacheTier.extended') }]" />
           <span class="field-hint">{{ t("sources.cacheTier.hint") }}</span>
@@ -628,6 +680,34 @@ onUnmounted(() => {
       </div>
       <div class="corner corner-tl"></div>
       <div class="corner corner-br"></div>
+    </div>
+
+    <div v-if="hasPerm('manage_sources')" class="card release-card">
+      <div class="card-header"><span class="card-title">{{ t("sources.r2Release.title") }}</span></div>
+      <span class="field-hint release-intro">{{ t("sources.r2Release.hint") }}</span>
+      <div class="form-grid-2">
+        <div class="form-group enabled-row span-all">
+          <label class="form-label enabled-label">{{ t("sources.r2Release.enabled") }}</label>
+          <FluentSwitch :aria-label="t('sources.r2Release.enabled')" v-model="releaseConfig.enabled" />
+        </div>
+        <div class="form-group span-all">
+          <label class="form-label">{{ t("sources.r2Release.target") }}</label>
+          <FluentSelect v-model="releaseConfig.targetSourceId" class="form-select" :aria-label="t('sources.r2Release.target')" :options="[{ value: '', label: t('sources.r2Release.noTarget') }, ...releaseTargets.map((s) => ({ value: s.id, label: s.name || s.base_url }))]" />
+          <span v-if="releaseTarget && releaseTarget.cacheTier === 'off'" class="field-hint">{{ t("sources.r2Release.cacheOffWarning") }}</span>
+        </div>
+        <div class="form-group"><label class="form-label">{{ t("sources.r2Release.idleDays") }}</label><input v-model.number="releaseConfig.idleDays" type="number" min="1" max="3650" class="form-input" /></div>
+        <div class="form-group"><label class="form-label">{{ t("sources.r2Release.minAgeDays") }}</label><input v-model.number="releaseConfig.minAgeDays" type="number" min="0" max="3650" class="form-input" /></div>
+        <div class="form-group span-all"><label class="form-label">{{ t("sources.r2Release.dailyLimitMb") }}</label><input v-model.number="releaseConfig.dailyLimitMb" type="number" min="1" class="form-input" /></div>
+        <div class="release-actions span-all">
+          <button class="btn-primary" :disabled="releaseBusy !== ''" @click="saveRelease">{{ t("sources.save") }}</button>
+          <button class="btn-secondary" :disabled="releaseBusy !== ''" @click="previewRelease">{{ t("sources.r2Release.preview") }}</button>
+          <button class="btn-secondary" :disabled="releaseBusy !== '' || !releaseConfig.enabled || !releaseConfig.targetSourceId" @click="runRelease">{{ releaseBusy === "run" ? t("sources.r2Release.running") : t("sources.r2Release.runNow") }}</button>
+        </div>
+        <span v-if="releasePreview" class="field-hint span-all">{{ t("sources.r2Release.previewResult", { count: releasePreview.count, size: formatBytes(releasePreview.bytes), cost: releasePreview.monthlySavingUsd.toFixed(2) }) }}</span>
+        <span v-if="releaseLastRun?.ts" class="field-hint span-all">
+          {{ t("sources.r2Release.lastRun", { time: new Date(releaseLastRun.ts * 1000).toLocaleString(), released: (releaseLastRun.released ?? 0) + (releaseLastRun.alreadyOnTarget ?? 0), size: formatBytes(releaseLastRun.bytes ?? 0), failed: releaseLastRun.failed ?? 0 }) }}
+        </span>
+      </div>
     </div>
 
     <!-- P3: loading state -->
@@ -802,8 +882,7 @@ onUnmounted(() => {
             <FluentSelect v-model="editForm.mode" class="form-select" :aria-label="t('sources.mode.label')" :options="[{ value: 'library', label: t('sources.mode.library') }, { value: 'sync_only', label: t('sources.mode.syncOnly') }]" />
             <span class="field-hint">{{ t("sources.mode.hint") }}</span>
           </div>
-          <!-- cache tier selector in edit modal (webdav only) -->
-          <div v-if="editing?.type === 'webdav'" class="form-group span-all">
+          <div v-if="editing?.type === 'webdav' || editing?.type === 's3'" class="form-group span-all">
             <label class="form-label">{{ t("sources.cacheTier.label") }}</label>
             <FluentSelect v-model="editForm.cacheTier" class="form-select" :aria-label="t('sources.cacheTier.label')" :options="[{ value: 'off', label: t('sources.cacheTier.off') }, { value: 'standard', label: t('sources.cacheTier.standard') }, { value: 'extended', label: t('sources.cacheTier.extended') }]" />
             <span class="field-hint">{{ t("sources.cacheTier.hint") }}</span>
@@ -1047,6 +1126,9 @@ onUnmounted(() => {
   color: var(--color-text-muted);
 }
 
+.release-card { margin-bottom: 1rem; }
+.release-intro { margin: 0 0 0.75rem; }
+.release-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .enabled-row { display: flex; align-items: center; gap: 0.8rem; }
 /* P5: remove inline style="margin-bottom:0" from label inside enabled-row */
 .enabled-label { margin-bottom: 0; }

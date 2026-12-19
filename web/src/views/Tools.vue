@@ -12,7 +12,7 @@ import { normalizeForMatch } from "../lib/trackMatch";
 import { FluentSwitch } from "@platform-kit/fluent/vue";
 
 const { t, locale } = useI18n();
-const { isSuperAdmin, isAdmin, isUser, isGuest, hasPerm, username: currentUsername, edgesonicPost, edgesonicFetch, rescanSongs, md5, signedParams, restUrl } = useAuth();
+const { isSuperAdmin, isAdmin, isUser, isGuest, hasPerm, username: currentUsername, edgesonicPost, edgesonicFetch, storagePost, rescanSongs, md5, signedParams, restUrl } = useAuth();
 const canRepairLibraryStats = computed(() => canRebuildLibraryStats(isAdmin.value, hasPerm("maintenance_reclaim")));
 const libraryStats = ref<LibraryStatsResponse | null>(null);
 const libraryStatsLoading = ref(false);
@@ -51,18 +51,61 @@ async function rebuildLibraryStats() {
     libraryStatsRebuilding.value = false;
   }
 }
+const legacyR2Running = ref(false);
+const legacyR2DeleteOld = ref(false);
+const legacyR2Progress = ref<{ copied: number; indexed: number; deleted: number; errors: number } | null>(null);
+const legacyR2Errors = ref<Array<{ key: string; error: string }>>([]);
+
+async function runLegacyR2Migration() {
+  if (legacyR2Running.value) return;
+  legacyR2Running.value = true;
+  legacyR2Errors.value = [];
+  const totals = { copied: 0, indexed: 0, deleted: 0, errors: 0 };
+  legacyR2Progress.value = { ...totals };
+  let cursor: string | undefined;
+  try {
+    for (;;) {
+      const data = JSON.parse(await storagePost("files/migrate-r2", { cursor, deleteLegacy: legacyR2DeleteOld.value })) as {
+        copied?: number; indexed?: number; deleted?: number; errors?: Array<{ key: string; error: string }>;
+        nextCursor: string | null; complete: boolean; error?: string;
+      };
+      if (data.error && data.nextCursor === undefined) throw new Error(data.error);
+      totals.copied += data.copied ?? 0;
+      totals.indexed += data.indexed ?? 0;
+      totals.deleted += data.deleted ?? 0;
+      totals.errors += data.errors?.length ?? 0;
+      if (data.errors?.length) legacyR2Errors.value.push(...data.errors);
+      legacyR2Progress.value = { ...totals };
+      if (data.complete || !data.nextCursor) break;
+      cursor = data.nextCursor;
+    }
+    showToast(totals.errors ? t("tools.legacyR2.doneWithErrors", { count: totals.errors }) : t("tools.legacyR2.done"), totals.errors ? "error" : "success");
+    void loadStorageStats();
+  } catch (error) {
+    showToast(t("tools.legacyR2.failed", { error: error instanceof Error ? error.message : String(error) }), "error");
+  } finally {
+    legacyR2Running.value = false;
+  }
+}
+
 interface StorageRow { source_type: string; count: number; bytes: number }
 interface StorageStats { breakdown: StorageRow[]; r2CoverCount: number; r2CoverBytes: number; freeAllocationGb: number }
 const storageStats = ref<StorageStats | null>(null);
 const storageLoading = ref(false);
 const freeAllocInput = ref(10);
 const freeAllocSaving = ref(false);
-const R2_PRICE_PER_GB = 0.015;
+const R2_STANDARD_RATES: { from: number; perGb: number }[] = [
+  { from: Date.UTC(2027, 2, 15), perGb: 0.0185 },
+  { from: 0, perGb: 0.015 },
+];
+const R2_RATE_CHANGE_AT = R2_STANDARD_RATES[0].from;
+const r2PricePerGb = computed(() => R2_STANDARD_RATES.find((r) => Date.now() >= r.from)!.perGb);
+const r2RateChangePending = Date.now() < R2_RATE_CHANGE_AT;
 const r2Row = computed(() => storageStats.value?.breakdown.find((r) => r.source_type === "r2") ?? { source_type: "r2", count: 0, bytes: 0 });
 const r2TotalBytes = computed(() => r2Row.value.bytes + (storageStats.value?.r2CoverBytes ?? 0));
 const r2Gb = computed(() => r2TotalBytes.value / 1024 ** 3);
 const billableGb = computed(() => Math.max(0, r2Gb.value - freeAllocInput.value));
-const monthlyCost = computed(() => billableGb.value * R2_PRICE_PER_GB);
+const monthlyCost = computed(() => billableGb.value * r2PricePerGb.value);
 
 async function loadStorageStats() {
   storageLoading.value = true;
@@ -1972,9 +2015,27 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
             </div>
             <div class="cost-row"><span class="cost-label">{{ t("tools.storage.billable") }}</span><span class="cost-value">{{ billableGb <= 0 ? t("tools.storage.freeWithin") : `${billableGb.toFixed(3)} GB` }}</span></div>
             <div class="cost-row cost-total-row"><span class="cost-label">{{ t("tools.storage.monthlyCost") }}</span><span class="cost-value cost-total">{{ monthlyCost <= 0 ? '$0.00' : `$${monthlyCost.toFixed(4)}` }}</span></div>
+            <p class="feature-desc">{{ t("tools.storage.rateNote", { rate: r2PricePerGb }) }}<template v-if="r2RateChangePending"> {{ t("tools.storage.rateChange") }}</template></p>
           </div>
         </template>
         <div v-else class="storage-loading muted">{{ t("tools.storage.noData") }}</div>
+      </div>
+      <div class="sub-block">
+        <div class="sub-header"><span class="mono-label">{{ t("tools.legacyR2.title") }}</span></div>
+        <p class="feature-desc">{{ t("tools.legacyR2.description") }}</p>
+        <label class="tc-row legacy-r2-toggle">
+          <input v-model="legacyR2DeleteOld" type="checkbox" :disabled="legacyR2Running" />
+          <span>{{ t("tools.legacyR2.deleteOld") }}</span>
+        </label>
+        <div class="tc-actions">
+          <button class="btn-primary" :disabled="legacyR2Running" @click="runLegacyR2Migration">
+            {{ legacyR2Running ? t("tools.legacyR2.running") : t("tools.legacyR2.run") }}
+          </button>
+        </div>
+        <p v-if="legacyR2Progress" class="feature-desc">{{ t("tools.legacyR2.progress", legacyR2Progress) }}</p>
+        <ul v-if="legacyR2Errors.length" class="legacy-r2-errors">
+          <li v-for="item in legacyR2Errors" :key="item.key"><code>{{ item.key }}</code> {{ item.error }}</li>
+        </ul>
       </div>
         </div>
       </section>
@@ -2207,6 +2268,8 @@ function cloneStatusClass(status: CloneProgress["status"]): string {
 .toast-enter-from, .toast-leave-to { opacity: 0; }
 
 .tools-storage-card { padding: 1rem 1.2rem; margin-top: 0; }
+.legacy-r2-toggle { display: flex; align-items: center; gap: 0.5rem; }
+.legacy-r2-errors { margin: 0.5rem 0 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--danger, #c42b1c); max-height: 12rem; overflow: auto; }
 .library-stats-card { margin-top: 0; }
 .library-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
 .library-stats-grid > div { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.75rem; background: var(--color-bg-primary); border: 1px solid var(--color-border-subtle); }

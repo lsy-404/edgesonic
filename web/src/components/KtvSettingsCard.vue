@@ -51,6 +51,7 @@ async function setEmbeddedVideo(allowEmbeddedVideo: boolean) { await settings.sa
         <FluentSwitch :model-value="settings.allowEmbeddedVideo" :disabled="settings.busy" :aria-label="t('settings.ktv.embeddedVideo')" @update:model-value="setEmbeddedVideo" />
       </label>
       <p v-if="effectiveMediaMode === 'compatible'" class="feature-desc">{{ settings.allowEmbeddedVideo ? t("settings.ktv.compatibilityHint") : t("settings.ktv.compatibilityDisabled") }}</p>
+      <p v-if="effectiveMediaMode === 'full'" class="feature-desc">{{ t("settings.ktv.fullModeHint") }}</p>
       <p v-if="settings.error" class="ktv-settings-error" role="alert">{{ settings.error }}</p>
     </div>
   </section>

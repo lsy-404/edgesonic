@@ -54,6 +54,8 @@ Source `mode` controls library behaviour:
 
 Cloud drives (OneDrive, Google Drive and others) connect as WebDAV sources through OpenList; see [OPENLIST_COLD_STORAGE.md](OPENLIST_COLD_STORAGE.md).
 
+Idle R2 originals can move to an S3 or WebDAV source automatically and re-warm into R2 on replay; see [R2_RELEASE.md](R2_RELEASE.md).
+
 ## Adding an S3-compatible storage source
 
 1. Go to **Settings → Storage Sources → Add Source**

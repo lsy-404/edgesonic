@@ -27,16 +27,16 @@
 // caching itself is now gated per-source (storage_sources.cache_tier)
 // instead of the old single global enable_webdav_hotcache boolean, and the
 // per-file cap / total budget / TTL come from that source's tier config.
-// Callers no longer need to check the flag before calling hotCacheWebdav —
+// Callers no longer need to check the flag before calling hotCacheRemote —
 // it's a no-op (after one D1 lookup) for sources on cache_tier='off'.
 
-import { createWebDAVAdapter } from "../adapters/webdav";
+import { adapterForUri } from "./crossCopy";
 import type { SongInstance } from "../types/entities";
 import { getSourceCacheTier, resolveTierConfig, evictExpired, evictForRoom } from "./cacheTiers";
 import { registerR2Object } from "./storageResolver";
 import { createStableObjectId, createStableObjectKey } from "./storageObjects";
 
-export function hotCacheWebdav(
+export function hotCacheRemote(
   env: Env,
   source: SongInstance,
   executionCtx: ExecutionContext<unknown>,
@@ -91,7 +91,7 @@ async function doHotCache(env: Env, source: SongInstance): Promise<void> {
     await evictExpired(env, source.source_id, now);
     await evictForRoom(env, source.source_id, source.size ?? 0, tierConfig);
 
-    const resp = await createWebDAVAdapter(env.DB, env).stream(source.storage_uri);
+    const resp = await (await adapterForUri(env, source.storage_uri)).stream(source.storage_uri);
     const len = resp.contentLength;
     // R2 put needs a known stream length; unknown / oversized → abandon claim.
     if (!resp.body || resp.statusCode >= 400 || !len || len > tierConfig.maxFileBytes) {

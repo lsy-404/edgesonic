@@ -33,6 +33,7 @@ export interface StreamResult {
   acceptRanges: boolean;
   // RFC 7233: a 206 without Content-Range is invalid — browsers reject the media
   contentRange?: string | null;
+  etag?: string | null;
 }
 
 export interface StorageUri {

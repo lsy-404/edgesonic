@@ -1138,6 +1138,13 @@ INSERT OR IGNORE INTO feature_strings (key, value, description, updated_at) VALU
    'Extended cache tier: larger budget and per-file cap but a short TTL, for sources set to cache_tier=extended',
    unixepoch());
 
+-- R2 release: moves idle R2 originals to a cold S3/WebDAV source.
+-- JSON: {"enabled":bool,"targetSourceId":"","idleDays":N,"minAgeDays":N,"dailyLimitMb":N}.
+INSERT OR IGNORE INTO feature_strings (key, value, description, updated_at) VALUES
+  ('r2_release', '{"enabled":false,"targetSourceId":"","idleDays":90,"minAgeDays":30,"dailyLimitMb":2048}',
+   'R2 release: move idle R2 originals to a cold S3/WebDAV source',
+   unixepoch());
+
 -- periodic browser-pool metadata re-check (unsupported formats +
 -- lyrics/disc backfill). Default 24h; 0 disables.
 INSERT OR IGNORE INTO feature_strings (key, value, description, updated_at) VALUES

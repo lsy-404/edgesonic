@@ -18,13 +18,11 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { permissionMiddleware } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { createR2Adapter } from "../../adapters/r2";
-import { createWebDAVAdapter } from "../../adapters/webdav";
-import { urlAdapter } from "../../adapters/url";
-import { createSubsonicAdapter } from "../../adapters/subsonic";
 import { encodePath } from "./scan";
 import { srcBaseUrl, type SourceRow } from "../../utils/slices";
 import { PayloadTooLargeError, limitReadableStream } from "../../utils/streamLimit";
 import { copyR2Object } from "../../utils/r2ObjectCopy";
+import { CopyError, copyStream, openCopySource, remoteDestination } from "../../utils/crossCopy";
 import { isVideoSuffix, registerUploadedVideo, videoContentType } from "../../media/videos";
 import type { User } from "../../types/entities";
 
@@ -69,7 +67,7 @@ import { createStableObjectId, createStableObjectKey, splitEntryPath } from "../
 import { issueUploadMetadataCapability, verifyUploadMetadataCapability } from "../../utils/uploadMetadataCapability";
 import { acquireUploadPathLease, enqueueUploadMetadata, markUploadMetadataPending, releaseUploadMetadataLease, type UploadMetadataLease } from "../../utils/uploadMetadataQueue";
 import {
-  acquireR2PathWrite, listR2Trash, lockR2HardDelete, moveR2ToTrash, purgeR2Trash, r2TrashBlocksDirectRead,
+  acquireR2PathWrite, listR2Trash, lockR2HardDelete, moveR2ToTrash, purgeR2Trash,
   releaseR2PathWrite, renewR2PathWrite, restoreR2Trash, TRASH_ID_PATTERN, unlockR2HardDelete, type R2PathWriteLease,
 } from "../../utils/storageTrash";
 import { R2_TRASH_SOURCE_ID } from "../../utils/storageTrashSchema";
@@ -1299,11 +1297,12 @@ filesRoutes.post("/files/copy", permissionMiddleware("upload"), async (c) => {
 //   srcUri   — Full storage URI of the source file:
 //                r2://music/album/track.mp3
 //                webdav://<sourceId>/path/track.mp3
+//                s3://<sourceId>/key/track.mp3
 //                url://https://...
 //                subsonic://<sourceId>/rest/stream?id=...
 //
 // destSource — 'r2' for the local R2 bucket, OR a storage_sources.id for
-//              a remote source. Only r2 and webdav sources are writable;
+//              a remote source. Only r2, webdav and s3 sources are writable;
 //              url and subsonic always return an error.
 //
 //   destPath — Relative path at the destination (e.g. "Music/album/track.mp3").
@@ -1340,33 +1339,12 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), releaseR2Pa
   }
 
   // ── 1. Resolve source read adapter ──────────────────────────────────────
-  const colonIdx = srcUri.indexOf("://");
-  if (colonIdx < 0) return c.json({ ok: false, error: "Invalid srcUri: missing scheme" }, 400);
-  const srcScheme = srcUri.substring(0, colonIdx) as "r2" | "url" | "webdav" | "subsonic";
-
-  let srcStream: { body: ReadableStream<Uint8Array> | null; statusCode: number; contentType: string };
-  switch (srcScheme) {
-    case "r2":
-      if (await r2TrashBlocksDirectRead(env.DB, srcUri.slice(colonIdx + 3))) {
-        return c.json({ ok: false, error: "Source file not found" }, 404);
-      }
-      srcStream = await createR2Adapter(env.MUSIC_BUCKET).stream(srcUri);
-      break;
-    case "webdav":
-      srcStream = await createWebDAVAdapter(env.DB, env).stream(srcUri);
-      break;
-    case "url":
-      srcStream = await urlAdapter.stream(srcUri);
-      break;
-    case "subsonic":
-      srcStream = await createSubsonicAdapter(env.DB, {}, env).stream(srcUri);
-      break;
-    default:
-      return c.json({ ok: false, error: `Unknown source scheme: ${srcScheme}` }, 400);
-  }
-
-  if (!srcStream.body || srcStream.statusCode >= 400) {
-    return c.json({ ok: false, error: `Source stream failed with status ${srcStream.statusCode}` }, 502);
+  let srcStream: Awaited<ReturnType<typeof openCopySource>>;
+  try {
+    srcStream = await openCopySource(env, srcUri);
+  } catch (e) {
+    if (e instanceof CopyError) return c.json({ ok: false, error: e.message }, e.status);
+    throw e;
   }
 
   // ── 2. Resolve destination adapter + URI ────────────────────────────────
@@ -1405,10 +1383,16 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), releaseR2Pa
         destPut = adapter.put!.bind(adapter);
         break;
       }
-      case "webdav": {
-        destUri = `webdav://${row.id}/${destPath}`;
-        const wdAdapter = createWebDAVAdapter(env.DB, env);
-        destPut = wdAdapter.put!.bind(wdAdapter);
+      case "webdav":
+      case "s3": {
+        try {
+          const remote = await remoteDestination(env, { id: row.id, type: row.type }, destPath);
+          destUri = remote.uri;
+          destPut = remote.put;
+        } catch (e) {
+          if (e instanceof CopyError) return c.json({ ok: false, error: e.message }, e.status);
+          throw e;
+        }
         break;
       }
       case "url":
@@ -1433,7 +1417,7 @@ filesRoutes.post("/files/crossCopy", permissionMiddleware("upload"), releaseR2Pa
 
   // ── 3. Write bytes ───────────────────────────────────────────────────────
   try {
-    await destPut(destUri, srcStream.body as ReadableStream<Uint8Array>, srcStream.contentType);
+    await copyStream(srcStream, { uri: destUri, put: destPut });
   } catch (e) {
     return c.json(
       { ok: false, error: `Write to destination failed: ${e instanceof Error ? e.message : String(e)}` },

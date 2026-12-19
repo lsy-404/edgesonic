@@ -52,6 +52,8 @@ source as the destination. The copy is registered as another instance of the
 same song. Playback prefers `r2://` instances, so remove the R2 copy once the
 cold copy plays, and storage drops off R2.
 
+To release idle R2 files automatically instead, see [R2_RELEASE.md](R2_RELEASE.md).
+
 ## How playback behaves
 
 - Tracks stream through the Worker, which fetches from OpenList with the
