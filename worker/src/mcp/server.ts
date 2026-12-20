@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 import { McpServer, createMcpHandler, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { McpPrincipal } from "./context";

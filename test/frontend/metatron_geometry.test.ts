@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // 134 — Stardust Metatron solid geometry (web/src/lib/metatron3d.ts).
 //

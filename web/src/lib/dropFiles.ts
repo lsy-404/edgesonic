@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 export async function droppedFiles(data: DataTransfer): Promise<File[]> {
   const items = Array.from(data.items).filter(item => item.kind === "file");

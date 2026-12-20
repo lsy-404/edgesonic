@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Studio relay context shared by the gateway entrypoint and authMiddleware.
 // The gateway dispatches into the app with a per-call env copy carrying the

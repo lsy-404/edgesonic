@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Mirrors the identity service's admission into the local users row: the
 // service identity sets the level (user 1, admin 2) and the grant expiry sets

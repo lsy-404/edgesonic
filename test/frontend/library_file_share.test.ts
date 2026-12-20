@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 // Run: pnpm exec tsx test/frontend/library_file_share.test.ts
 
 import { readFileSync } from "node:fs";

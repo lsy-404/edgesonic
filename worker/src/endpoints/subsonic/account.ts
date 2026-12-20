@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Lives in the subsonic bucket because they are part of the Subsonic 1.16.1 /
 // OpenSubsonic surface and must remain at /rest/*.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // The work pool. A browser joins by holding a socket here; the coordinator
 // claims queued rows and pushes them down it.

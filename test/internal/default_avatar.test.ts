@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // The generated avatar is drawn by the browser and by the worker from the same
 // module, so both sides must agree for any given name.

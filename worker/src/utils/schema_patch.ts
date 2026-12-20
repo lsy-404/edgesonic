@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Runtime self-heal for the users.nickname column. Schema.sql is the single
 // idempotent source of truth (IF NOT EXISTS / INSERT OR IGNORE) and SQLite has

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // R2 release: moves R2 originals nobody has played recently to a cold S3 or
 // WebDAV library source and frees the R2 copy. A replayed track re-warms into

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Deployment script for the browser wizard. Runs in a sandboxed iframe: every
 // effect below is a capability call declared in recipe.json, and no Cloudflare

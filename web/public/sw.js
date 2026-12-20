@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 const SW_VERSION = "8";
 const PRECACHE = `edgesonic-shell-v${SW_VERSION}`;

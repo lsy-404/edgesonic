@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // asyncScanR2Source lists the native MUSIC_BUCKET binding directly (no S3
 // credentials, no HTTP round-trip) and reuses the exact same skip/update/

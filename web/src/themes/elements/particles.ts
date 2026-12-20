@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Per-element 2D particle field for the SP themes. Each element gets a
 // bespoke motion signature (embers rising for fire, bubbles + ripples for

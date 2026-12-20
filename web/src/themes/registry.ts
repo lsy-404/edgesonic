@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Theme registry: lets a theme be more than a CSS palette without any
 // component (App.vue, PlayerBar.vue, ...) hardcoding that theme's name.

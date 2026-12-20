@@ -1,6 +1,6 @@
 
 <script setup lang="ts">
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -216,7 +216,7 @@ onMounted(async () => {
     </div>
     </div>
 
-    <!-- AGPLNC-1.0 §13 compliance: this line must stay visible and unconditional —
+    <!-- AGPL-3.0 NC §13 compliance: this line must stay visible and unconditional —
          it is how a visitor to a modified/hosted instance finds the source. -->
     <div class="login-powered-by">
       {{ t("login.poweredBy") }}

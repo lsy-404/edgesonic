@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 const MAX_COVER_BYTES = 200_000;
 const COVER_HOSTS = ["lrc.leisiyu.dev", "music.126.net", "y.qq.com"];

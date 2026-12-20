@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 import { listS3Objects, parseS3RootPath, type S3Object } from "../adapters/s3";
 import { prepareWork } from "../endpoints/edgesonic/work";

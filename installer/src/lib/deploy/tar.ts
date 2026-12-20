@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Ported near-verbatim from worker/src/utils/autoupdate.ts's unpackArtifact.
 // DecompressionStream and the tar parsing are both Web-standard APIs that

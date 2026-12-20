@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 type XMLValue = string | number | boolean | null | undefined | Record<string, unknown> | XMLValue[];
 

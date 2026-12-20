@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // 045 Internet Radio — unit tests for queries layer + permission semantics.
 // Strategy: in-memory SQLite (node:sqlite) wrapped in a minimal D1 shim, then

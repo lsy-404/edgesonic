@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // mounted under `/rest/*` by router.ts and protected by the standard Subsonic
 // auth (token+salt / apikey / guestToken). Adding a Subsonic endpoint? Drop

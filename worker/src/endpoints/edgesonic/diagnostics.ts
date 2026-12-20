@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // Library diagnostics: a read-only scan plus the fixes it proposes. Every fix
 // endpoint re-plans from current rows (a scoped snapshot) and refuses when the

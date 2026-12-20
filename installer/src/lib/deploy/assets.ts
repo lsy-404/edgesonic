@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Ported from worker/src/utils/autoupdate.ts's uploadAssets — same two-phase
 // session/bucket protocol, but every api.cloudflare.com call goes through the

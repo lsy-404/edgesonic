@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // Library diagnostics: scan → review the planned change → fix one item or the
 // selected items of a category. Every fix is re-planned by the worker against

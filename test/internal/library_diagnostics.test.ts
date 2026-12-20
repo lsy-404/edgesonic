@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 // Library diagnostics: pure planners plus a real-schema SQLite run of the
 // scan, fingerprint, album merge, file retirement and error-fix routes.
 // Run: pnpm exec tsx test/internal/library_diagnostics.test.ts

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 //
 // The actual scan logic lives in endpoints/storage/scan.ts (WebDAV + S3

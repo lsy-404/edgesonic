@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // endpoints require a web-session credential (enforced at auth.ts prefix level).
 import { Hono } from "hono";

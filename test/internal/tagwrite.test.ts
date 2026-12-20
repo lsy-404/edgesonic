@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Round-trip tests for worker/src/utils/tagwrite.ts
 // Build synthetic mp3/flac files → rewrite tags → re-parse with the production

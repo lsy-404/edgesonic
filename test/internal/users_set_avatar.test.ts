@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // XML→JSON conversion (XML envelope removed, all 5 CRUD endpoints now emit
 // `{ ok: true, ... }` / `{ ok: false, error }`).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // 112 — r2_free_allocation_gb was seeded by migration 0033 (task 101) and read
 // by stats.ts / written by Dashboard.vue, but was never added to features.ts's

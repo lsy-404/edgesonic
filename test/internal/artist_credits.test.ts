@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 import { parseArtistCredits } from "../../worker/src/utils/artistCredits";
 
 let failures = 0;

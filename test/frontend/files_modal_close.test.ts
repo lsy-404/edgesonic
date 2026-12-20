@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // The file browser's modals close on success. Each of them guards its closer
 // with "refuse while busy" so a backdrop click can't yank the dialog away

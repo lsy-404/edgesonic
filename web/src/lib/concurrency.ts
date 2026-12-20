@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Bounded-concurrency pool: runs `worker` over every item with at most
 // `limit` in flight at once, instead of a fully sequential for-await loop.

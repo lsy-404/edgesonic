@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Regression guard for a bug where getCoverArt (worker/src/endpoints/subsonic/
 // media.ts -> covers.ts resolveAlbumCover) never located embedded cover art on

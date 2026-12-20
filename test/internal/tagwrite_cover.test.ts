@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Build synthetic mp3/flac files → rewrite with a fake JPEG/PNG payload →
 // use the production reader (tags.ts) to locate the embedded picture and

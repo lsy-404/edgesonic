@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Catalog of built-in themes. Importing this module (done once from
 // theme.ts) registers the plain palette themes immediately — they're just

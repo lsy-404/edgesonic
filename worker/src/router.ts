@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 //   /rest/*     Subsonic 1.16.1 + OpenSubsonic protocol
 //   /tag/*        Tag management (web-session, edit_tags etc.)

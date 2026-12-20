@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // old endpoints/files.ts so the storage/files.ts file can focus on R2 / WebDAV
 // CRUD without dragging in the Subsonic XML response shape.

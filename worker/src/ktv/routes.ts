@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";

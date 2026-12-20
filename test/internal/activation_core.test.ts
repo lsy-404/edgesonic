@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Activation core semantics: resolveActivation states, redeemCode
 // accumulation model (window consumed first, duration appended after,

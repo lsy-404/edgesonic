@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // POST /storage/files/upload — the companion file types (lyric sidecars,
 // text, images) that ride along with the music instead of being library

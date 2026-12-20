@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Contract and cache checks for next-track lyrics, metadata, and cover preloading.
 // Run: pnpm exec tsx test/frontend/track_prefetch.test.ts

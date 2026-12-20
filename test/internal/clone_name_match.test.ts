@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Clone relationships must use entity metadata when remote and local ids differ.
 // Run: pnpm exec tsx test/internal/clone_name_match.test.ts

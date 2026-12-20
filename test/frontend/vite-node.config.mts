@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Config for the tests that import .vue components directly (tsx cannot
 // compile single-file components). Dependency pre-bundling is off: these runs

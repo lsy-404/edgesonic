@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // now folded into Schema.sql §5) seeds the 5 new permission rows × 4 levels
 // (20 rows total) with the documented default matrix (L3=1, L2/L1/L0=0).

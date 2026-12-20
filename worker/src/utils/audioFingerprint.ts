@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // Data-segment fingerprints: a hash of the audio payload that ignores tags,
 // so two copies of the same recording compare equal after retagging.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // 113 — workerPool.nextConcurrency: AIMD-style adaptive concurrency step.
 // worker_max_concurrent used to be the concurrency pollAndDrain always used;

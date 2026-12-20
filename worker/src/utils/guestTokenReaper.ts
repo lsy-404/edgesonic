@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Hourly sweep invoked from the scheduled handler. guest_tokens only ever
 // accumulates (INSERT on issue, SELECT on use) — without a reaper the table

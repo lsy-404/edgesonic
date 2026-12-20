@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Both endpoints need to fetch head/tail bytes from R2 or WebDAV sources so they
 // can parse embedded tags without buffering whole files.

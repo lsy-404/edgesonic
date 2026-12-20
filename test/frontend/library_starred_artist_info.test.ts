@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Contract checks for the Library liked tab and automatic artist lookup.
 // Run: pnpm exec tsx test/frontend/library_starred_artist_info.test.ts

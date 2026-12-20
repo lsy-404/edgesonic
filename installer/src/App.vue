@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-AGPLNC-1.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { FluentTheme } from "@lsypkg/fluent/vue";

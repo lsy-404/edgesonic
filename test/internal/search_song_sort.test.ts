@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Contract checks for the EdgeSonic-only search3 song sort extension.
 // Run: pnpm exec tsx test/internal/search_song_sort.test.ts

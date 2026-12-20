@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 // Run: pnpm exec tsx test/wav_flac_conversion.test.ts
 
 import { assertMetadataPreserved, copyForTransfer, inspectIntegerPcmWav, WavFlacConversionError } from "../web/src/lib/wavFlacConvertCore";

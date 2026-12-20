@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Byte-level copy between storage adapters, shared by the crossCopy endpoint
 // and the R2 release job.

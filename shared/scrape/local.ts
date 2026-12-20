@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 import { searchAll, resolveResult, rankResults } from "./index";
 import type { ScrapeResult, ScrapeSource, SearchResponse, ProxyFn } from "./index";
 import { proxyFetch } from "./transport";

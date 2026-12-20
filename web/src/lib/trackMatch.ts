@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Strip decorations that differ between a filename/upstream title and the
 // canonical library title but don't change what song it is: leading track

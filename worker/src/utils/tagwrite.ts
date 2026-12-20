@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Tag write-back via metadata-prefix rewrite.
 // ID3v2 (mp3) and FLAC keep all metadata at the file head, so editing tags

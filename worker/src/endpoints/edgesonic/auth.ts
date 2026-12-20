@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // credentials, guest tokens. Login is the only route in this whole tree that
 // runs *before* the global authMiddleware (it issues the session token used by

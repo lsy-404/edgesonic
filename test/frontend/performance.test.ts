@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Rules behind the playback performance guards: worker-pool memory sampling,
 // cache TTL expiry, response-time throttling and cache hit statistics.

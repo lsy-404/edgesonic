@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // endpoints/filebrowse.ts; the scanTags sibling moved to tag/read.ts.
 import { Hono } from "hono";

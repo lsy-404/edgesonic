@@ -22,7 +22,7 @@
     "serverless"
   ],
   "author": "Siyu Lei",
-  "license": "ALE-1.1 AND LicenseRef-AGPLNC-1.0",
+  "license": "ALE-1.1 AND LicenseRef-AGPL-3.0-NC",
   "bugs": {
     "url": "https://github.com/lsy-404/edgesonic/issues"
   },

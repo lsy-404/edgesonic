@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // An offline source is still part of the catalog, and a second playable copy keeps its master visible.
 export const TRASHED_SONGS = `SELECT hidden.master_id

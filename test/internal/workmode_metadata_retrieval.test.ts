@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { workRoutes } from "../../worker/src/endpoints/edgesonic/work";

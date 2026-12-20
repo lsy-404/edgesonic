@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Bitrate is measured from the stored file rather than trusted from a parser
 // that may only have seen a slice of it.

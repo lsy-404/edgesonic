@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Ark's click feedback — a white rhombus outline expanding from the pointer
 // (see elements.css .ark-click-ping), replacing the crystal engine's default

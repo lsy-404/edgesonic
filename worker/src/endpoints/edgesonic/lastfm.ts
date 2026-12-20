@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Per-user Last.fm surface. Sits under /edgesonic/* (web-session auth) —
 // NOT under /rest/* (OpenSubsonic protocol). All routes read the caller's

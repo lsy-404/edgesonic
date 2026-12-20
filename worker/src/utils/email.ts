@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Resend-backed transactional email (email verification link,
 // password reset link, email-change confirmation link). Configuration: the

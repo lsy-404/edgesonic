@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // getLyricsBySongId emits <structuredLyrics synced="true|false"><line
 // start="8120">text</line>...</structuredLyrics> (worker/src/endpoints/

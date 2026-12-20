@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 //
 // Catalog merge primitives shared by the historical storage-URI dedupe and
 // the library diagnostics tool. A merge keeps one song master (or album) and

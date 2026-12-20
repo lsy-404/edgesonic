@@ -184,7 +184,7 @@ wrangler d1 execute edgesonic-db --remote --command \
 
 ## 许可证
 
-[AGPLNC-1.0](LICENSE)
+[AGPL-3.0 NC](LICENSE)
 
 ## MCP 管理
 

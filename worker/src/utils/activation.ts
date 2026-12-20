@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Account activation: single source of truth for resolving a user's
 // activation state, redeeming invite codes, clamping credential lifetimes

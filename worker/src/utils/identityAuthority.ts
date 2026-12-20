@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Local copy of the identity service's authorization for each account. ID
 // pushes every change; the pull through ACCESS only loads an account that has

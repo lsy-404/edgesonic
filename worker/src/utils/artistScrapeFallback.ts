@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Artist bio/cover resolution across all configured sources — netease, qmusic,
 // and last.fm — tried in the admin-configured priority order. Last.fm

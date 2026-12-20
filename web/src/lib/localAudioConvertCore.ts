@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 // File-level adapters use the MIT/Apache-2.0 Unlock Music crypto core.
 
 import {

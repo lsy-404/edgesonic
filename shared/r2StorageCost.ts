@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 import { R2_IA_USD_PER_GB_MONTH, r2StandardPricePerGb } from "./r2Pricing";
 

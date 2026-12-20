@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Default avatar for accounts that never uploaded one. Shared so the web UI
 // draws it locally (no request) while the server renders the identical image

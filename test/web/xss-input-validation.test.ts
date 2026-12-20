@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // Client-side input rules: upload type/size/name checks, form length limits,
 // escaping of user text, route parameter validation and the DOM sinks the UI

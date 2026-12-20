@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 // In-memory repair of FLAC PICTURE blocks with an empty MIME string — the
 // pattern Chrome's demuxer rejects wholesale. Builds synthetic FLACs and

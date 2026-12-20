@@ -1,5 +1,5 @@
-Affero Copyleft + NO CLAUDE License (AGPLNC-1.0)
-SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+AGPL-3.0 NC (No Claude)
+SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 Copyright (c) 2022-2026 EdgeSonic Contributors
 
@@ -24,8 +24,7 @@ is given a distinct name and SPDX LicenseRef identifier).
 
   0. Definitions.
 
-  "This License" refers to the Affero Copyleft + NO CLAUDE License,
-version 1.0 (AGPLNC-1.0).
+  "This License" refers to AGPL-3.0 NC (No Claude).
 
   "Copyright" also means copyright-like laws that apply to other kinds of
 works, such as semiconductor masks and sui generis database rights.

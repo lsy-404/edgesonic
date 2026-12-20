@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
 
 import type { Artist, Album, AlbumDisplayGroup, AlbumDisplayGroupMember, SongMaster, SongInstance, Annotation, User, Playlist, Bookmark, PlayQueue, TranscodeJob, InternetRadioStation, PodcastChannel, PodcastEpisode, Share } from "../types/entities";
 import { advanceLyricsSearchIndex, lyricsSearchGrams, normalizeLyricsSearchQuery } from "../utils/lyricsSearch";
