@@ -7,7 +7,7 @@
 // leaked subsonic_credentials / apiKey can't rotate the master password.
 // getAvatar is open to any authenticated user (it just streams the binary).
 import { Hono } from "hono";
-import { subsonicError, hashWebPassword } from "../../auth";
+import { subsonicError, hashWebPassword, normalizeUsername } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { isDemoMode } from "../../utils/demoMode";
 import { subsonicOK } from "../../utils/xml";
@@ -28,6 +28,7 @@ const changePasswordHandler = async (c: import("hono").Context<{ Bindings: Env; 
     username = username || body.username;
     password = password || body.password;
   }
+  username = normalizeUsername(username);
   if (!username || !password) {
     return c.text(subsonicError(10, "Missing username or password"), 400, {
       "Content-Type": "application/xml; charset=UTF-8",
@@ -99,7 +100,7 @@ function defaultAvatarResponse(username: string): Response {
 }
 
 const getAvatarHandler = async (c: import("hono").Context<{ Bindings: Env; Variables: { user: User } }>) => {
-  const username = c.req.query("username");
+  const username = normalizeUsername(c.req.query("username"));
   if (!username) {
     return c.text(subsonicError(10, "Missing username"), 400, {
       "Content-Type": "application/xml; charset=UTF-8",

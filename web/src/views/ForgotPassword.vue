@@ -70,7 +70,7 @@ async function submit() {
 
           <div class="form-group">
             <label class="form-label">{{ t("forgotPassword.field") }}</label>
-            <input v-model="emailOrUsername" maxlength="256" class="form-input" autocomplete="username" :disabled="loading" />
+            <input v-model="emailOrUsername" maxlength="256" class="form-input" autocomplete="username" autocapitalize="none" spellcheck="false" :disabled="loading" />
           </div>
 
           <button type="submit" class="btn-primary login-btn" :disabled="loading || !emailOrUsername">

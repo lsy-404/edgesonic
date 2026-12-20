@@ -94,7 +94,7 @@ async function submit() {
 
           <div class="form-group">
             <label class="form-label">{{ t("login.username") }}</label>
-            <input v-model="username" maxlength="32" class="form-input" autocomplete="username" :disabled="loading" />
+            <input v-model="username" maxlength="32" class="form-input" autocomplete="username" autocapitalize="none" spellcheck="false" :disabled="loading" />
           </div>
           <div class="form-group">
             <label class="form-label">{{ t("register.email") }}</label>

@@ -13,7 +13,7 @@
 // Errors: `{ ok: false, error }` with the appropriate HTTP status (400 / 403 /
 // 404), matching setAvatar's convention.
 import { Hono } from "hono";
-import { GUEST_USERNAME, permissionMiddleware, hashWebPassword } from "../../auth";
+import { GUEST_USERNAME, permissionMiddleware, hashWebPassword, normalizeUsername } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { ensureNicknameColumn, ensureEmailColumns, ensureActivationSchema } from "../../utils/schema_patch";
 import { isDemoMode } from "../../utils/demoMode";
@@ -105,6 +105,7 @@ usersRoutes.post("/users/create", permissionMiddleware("manage_users"), async (c
     return c.json({ ok: false, error: "User creation requires admin privileges (level 2+)" }, 403);
   }
   const body = await c.req.json<{ username: string; password: string; level?: number; email?: string }>();
+  body.username = normalizeUsername(body.username);
   if (!body.username || !body.password) {
     return c.json({ ok: false, error: "Missing username or password" }, 400);
   }
@@ -137,7 +138,7 @@ usersRoutes.post("/users/create", permissionMiddleware("manage_users"), async (c
 });
 
 usersRoutes.get("/users/get", async (c) => {
-  const username = c.req.query("username");
+  const username = normalizeUsername(c.req.query("username"));
   if (!username) {
     return c.json({ ok: false, error: "Missing username" }, 400);
   }
@@ -176,6 +177,7 @@ usersRoutes.post("/users/update", permissionMiddleware("manage_users"), async (c
     return c.json({ ok: false, error: "User update requires admin privileges (level 2+)" }, 403);
   }
   const body = await c.req.json<{ username: string; password?: string; level?: number; enabled?: number; email?: string | null }>();
+  body.username = normalizeUsername(body.username);
   if (!body.username) {
     return c.json({ ok: false, error: "Missing username" }, 400);
   }
@@ -279,6 +281,7 @@ usersRoutes.post("/users/delete", permissionMiddleware("manage_users"), async (c
     return c.json({ ok: false, error: "User deletion requires admin privileges (level 2+)" }, 403);
   }
   const body = await c.req.json<{ username: string }>();
+  body.username = normalizeUsername(body.username);
   if (!body.username) {
     return c.json({ ok: false, error: "Missing username" }, 400);
   }
@@ -336,7 +339,7 @@ usersRoutes.post("/users/setAvatar", async (c) => {
     mimeType?: string;
   }>().catch(() => ({} as { username?: string; imageBase64?: string; mimeType?: string }));
 
-  const targetUsername = body.username || "";
+  const targetUsername = normalizeUsername(body.username);
   const imageBase64 = body.imageBase64 || "";
   const mimeType = (body.mimeType || "").toLowerCase();
 

@@ -4,7 +4,7 @@
 // runs *before* the global authMiddleware (it issues the session token used by
 // every other endpoint in /tag /storage /edgesonic).
 import { Hono } from "hono";
-import { permissionMiddleware, subsonicError, hashWebPassword, verifyWebPassword, SESSION_TTL_SEC, buildSessionCookieHeader, GUEST_USERNAME } from "../../auth";
+import { permissionMiddleware, subsonicError, hashWebPassword, verifyWebPassword, SESSION_TTL_SEC, buildSessionCookieHeader, GUEST_USERNAME, normalizeUsername } from "../../auth";
 import { subsonicOK } from "../../utils/xml";
 import { recoverCronIfStale } from "../../utils/cronRecovery";
 import { getEffectivePermissions, hasPermission } from "../../utils/permissions";
@@ -181,7 +181,8 @@ webLoginRoutes.post("/edgesonic/auth/login", async (c) => {
     return c.json({ ok: false, error: "Invalid JSON body" }, 400);
   }
 
-  const { username, password } = body;
+  const username = normalizeUsername(body.username);
+  const { password } = body;
   if (!username || !password) {
     return c.json({ ok: false, error: "Missing username or password" }, 400);
   }
@@ -391,7 +392,7 @@ webLoginRoutes.post("/edgesonic/auth/logout", async (c) => {
 // above (runs before the global authMiddleware) — a visitor without a
 // session must be able to reach all of these.
 // ============================================================================
-const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 webLoginRoutes.get("/edgesonic/auth/loginConfig", async (c) => {
@@ -450,7 +451,7 @@ webLoginRoutes.post("/edgesonic/auth/register", async (c) => {
   } catch {
     return c.json({ ok: false, error: "Invalid JSON body" }, 400);
   }
-  const username = (body.username || "").trim();
+  const username = normalizeUsername(body.username);
   const email = normalizeEmail(body.email || "");
   const password = body.password || "";
   const inviteCode = (body.inviteCode || "").trim();
@@ -560,7 +561,7 @@ webLoginRoutes.post("/edgesonic/auth/passwordReset/request", async (c) => {
     ? await db.prepare("SELECT username, email FROM users WHERE email = ? AND enabled = 1")
         .bind(normalizeEmail(query)).first<{ username: string; email: string }>()
     : await db.prepare("SELECT username, email FROM users WHERE username = ? AND enabled = 1 AND email IS NOT NULL")
-        .bind(query).first<{ username: string; email: string }>();
+        .bind(normalizeUsername(query)).first<{ username: string; email: string }>();
 
   // Demo mode: still succeed (no enumeration signal) but never actually
   // send — a public demo's Resend quota/reputation must not be spendable

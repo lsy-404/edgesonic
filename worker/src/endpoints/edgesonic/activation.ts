@@ -5,6 +5,7 @@
 // (set status, list/create/revoke invite codes) which requires manage_users
 // AND manage_activation.
 import { Hono } from "hono";
+import { normalizeUsername } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { isDemoMode } from "../../utils/demoMode";
 import { ensureActivationSchema } from "../../utils/schema_patch";
@@ -71,7 +72,7 @@ activationRoutes.post("/activation/set", async (c) => {
   } catch {
     return c.json({ ok: false, error: "Invalid JSON body" }, 400);
   }
-  const username = (body.username || "").trim();
+  const username = normalizeUsername(body.username);
   const mode = body.mode;
   if (!username) {
     return c.json({ ok: false, error: "Missing username" }, 400);
@@ -145,7 +146,7 @@ async function loadManagedTarget(c: Ctx, username: string): Promise<{ error: Res
 async function readUsernameBody(c: Ctx): Promise<string | null> {
   try {
     const body = await c.req.json<{ username?: string }>();
-    return (body.username || "").trim();
+    return normalizeUsername(body.username);
   } catch {
     return null;
   }

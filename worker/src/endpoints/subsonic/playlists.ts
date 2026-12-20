@@ -5,7 +5,7 @@ import { isSmartPlaylistId } from "../../../../shared/smartPlaylists";
 import { createQueries } from "../../db/queries";
 import { subsonicOK } from "../../utils/xml";
 import { mapPlaylist, mapPlaylistDetail, mapSong } from "../../types/subsonic";
-import { permissionMiddleware, subsonicError } from "../../auth";
+import { permissionMiddleware, subsonicError, normalizeUsername } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { pushPlaylistUpsert, pushPlaylistDeleted } from "../../utils/peerSync";
 import type { User } from "../../types/entities";
@@ -70,7 +70,7 @@ const getPlaylistsHandler = async (c: import("hono").Context<{ Bindings: Env; Va
   // `username` param: callers with view_all_users_items (admin default) may
   // inspect another user's playlists. Everyone else silently falls back to
   // their own list — this replaces the older `user.level === 3` check.
-  const username = c.req.query("username");
+  const username = normalizeUsername(c.req.query("username"));
   let target = user.username;
   if (username && username !== user.username) {
     const canAll = await hasPermission(c.env, user, "view_all_users_items");

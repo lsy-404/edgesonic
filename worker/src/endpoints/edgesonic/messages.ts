@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { permissionMiddleware } from "../../auth";
+import { permissionMiddleware, normalizeUsername } from "../../auth";
 import type { User } from "../../types/entities";
 import {
   MESSAGE_KINDS, MESSAGE_PRESENTATIONS, createUserMessage, ensureActivationExpiryMessage,
@@ -48,7 +48,7 @@ messagesRoutes.post("/messages/send", permissionMiddleware("manage_users"), asyn
   }>().catch(() => ({} as {
     username?: string; title?: string; message?: string; kind?: MessageKind; presentation?: MessagePresentation;
   }));
-  const username = body.username?.trim();
+  const username = normalizeUsername(body.username);
   const title = body.title?.trim();
   const message = body.message?.trim();
   const kind = body.kind || "info";

@@ -17,7 +17,7 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { GUEST_USERNAME, permissionMiddleware, hashWebPassword, subsonicError } from "../../auth";
+import { GUEST_USERNAME, permissionMiddleware, hashWebPassword, subsonicError, normalizeUsername } from "../../auth";
 import { hasPermission } from "../../utils/permissions";
 import { subsonicOK } from "../../utils/xml";
 import { applyLevelChange, identityMessage } from "../../utils/identityPush";
@@ -79,7 +79,7 @@ function levelToRoles(level: number): Record<string, string> {
 // Subsonic spec: getUser(username?) 鈥?if omitted, returns the authenticated user.
 const getUserHandler = async (c: C): Promise<Response> => {
   const caller = c.get("user") as User;
-  const username = await readParam(c, "username");
+  const username = normalizeUsername(await readParam(c, "username"));
   const target = username || caller.username;
 
   const db = c.env.DB;
@@ -151,7 +151,7 @@ const createUserHandler = async (c: C): Promise<Response> => {
   const caller = c.get("user") as User;
   const db = c.env.DB;
 
-  const username = await readParam(c, "username");
+  const username = normalizeUsername(await readParam(c, "username"));
   const password = await readParam(c, "password");
   // Subsonic uses adminRole / settingsRole booleans; we map to level.
   const adminRole = (await readParam(c, "adminRole")) === "true";
@@ -194,7 +194,7 @@ const updateUserHandler = async (c: C): Promise<Response> => {
   const caller = c.get("user") as User;
   const db = c.env.DB;
 
-  const username = await readParam(c, "username");
+  const username = normalizeUsername(await readParam(c, "username"));
   if (!username) {
     return c.text(subsonicError(10, "Missing username"), 400, XML);
   }
@@ -276,7 +276,7 @@ const deleteUserHandler = async (c: C): Promise<Response> => {
   const caller = c.get("user") as User;
   const db = c.env.DB;
 
-  const username = await readParam(c, "username");
+  const username = normalizeUsername(await readParam(c, "username"));
   if (!username) {
     return c.text(subsonicError(10, "Missing username"), 400, XML);
   }

@@ -25,6 +25,10 @@ export const SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 export const SESSION_RENEW_THRESHOLD_SEC = 3 * 24 * 60 * 60; // renew when < 3 days left
 export const GUEST_USERNAME = "guest";
 
+export function normalizeUsername(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
 function parseSessionCookie(cookieHeader: string): string | null {
   for (const part of cookieHeader.split(";")) {
     const eq = part.indexOf("=");
@@ -386,7 +390,7 @@ export async function lookupUser(db: D1Database, username: string): Promise<User
   // database — no per-request schema self-heal needed on this hot path.
   const row = await db
     .prepare("SELECT * FROM users WHERE username = ?")
-    .bind(username)
+    .bind(normalizeUsername(username))
     .first<Record<string, unknown>>();
   if (!row) return null;
   return {
@@ -489,7 +493,7 @@ export const authMiddleware = createMiddleware<{
   }
 
   const q = c.req.query();
-  let username = q.u;
+  let username: string | undefined = normalizeUsername(q.u) || undefined;
   const token = q.t;
   const salt = q.s;
   const apiKey = q.apiKey;
