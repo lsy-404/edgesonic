@@ -2,6 +2,7 @@
 
 // Receiver for the identity service's entitlement events (RFC 8935 push of RFC 8417 tokens).
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from "jose";
+import { projectPushedClaims } from "./accessProjection";
 import { applyPushedClaims, isServiceIdentity, type AuthorityClaims } from "./identityAuthority";
 
 const CLAIMS_CHANGE = "https://schemas.openid.net/secevent/caep/event-type/token-claims-change";
@@ -103,6 +104,7 @@ export async function handleIdentityEvent(request: Request, env: EventsEnv): Pro
         env.DB.prepare("DELETE FROM identity_event_jti WHERE seen_at < ?").bind(now - 2 * MAX_SKEW_SEC),
         env.DB.prepare("INSERT INTO identity_event_jti (jti, seen_at) VALUES (?, ?)").bind(event.payload.jti, now),
         applyPushedClaims(env, event.subject, event.claims, event.eventTs, now),
+        ...projectPushedClaims(env, issuer, event.subject, event.claims, event.eventTs, now),
       ]);
     } catch (error) {
       if (!/UNIQUE constraint failed/i.test(error instanceof Error ? error.message : String(error))) throw error;

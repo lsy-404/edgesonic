@@ -113,7 +113,6 @@ function buildDatabase(): DatabaseSync {
       activation_status TEXT NOT NULL DEFAULT 'permanent', activated_until INTEGER,
       created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE identity_accounts (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE);
     CREATE TABLE oidc_identities (
       issuer TEXT NOT NULL, subject TEXT NOT NULL, username TEXT NOT NULL,
       created_at INTEGER NOT NULL DEFAULT (unixepoch()), last_login_at INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -195,8 +194,8 @@ function buildDatabase(): DatabaseSync {
       ('${ISSUER}', 'sub-frozen', 'frozen'),
       ('${ISSUER}', 'sub-off', 'off'),
       ('${ISSUER}', 'sub-guest', 'guest'),
+      ('${ISSUER}', 'sub-editor', 'editor'),
       ('https://other-issuer.example', 'sub-bob', 'bob');
-    INSERT INTO identity_accounts (id, username) VALUES ('sub-editor', 'editor');
     INSERT INTO sessions (id, username, token, auth_source, expires_at)
       VALUES ('bob-session', 'bob', 'bob-cookie', 'sso', unixepoch() + 3600);
     INSERT INTO subsonic_credentials (id, username, password, stream_proxy_strategy)
@@ -227,7 +226,6 @@ const env = {
   SSO_ISSUER: `${ISSUER}/`,
   SSO_CLIENT_ID: "edgesonic-client",
   SSO_CLIENT_SECRET: "client-secret",
-  SSO_SHARED_IDENTITY_MAPPING: "1",
   CANONICAL_HOST: "music.example",
   R2_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",
   R2_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -291,10 +289,9 @@ test("mapped subject gets the effective permission map", async () => {
   assert.equal(alice.permissions.manage_users, false, "hardlocked level-1 permission stays off");
 
   const editor = await studioPermissions(env, "sub-editor");
-  assert.equal(editor?.username, "editor", "shared identity_accounts mapping resolves");
+  assert.equal(editor?.username, "editor");
   assert.equal(editor?.level, 2);
-  const linked = sqlite.prepare("SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?").get(ISSUER, "sub-editor") as { username: string } | undefined;
-  assert.equal(linked?.username, "editor", "shared mapping is persisted under the configured issuer");
+  assert.equal(await studioPermissions(env, "sub-unlinked"), null, "a subject without an oidc_identities row resolves to no user");
 });
 
 test("unmapped, disabled, inactive, guest and foreign-issuer subjects resolve to null", async () => {

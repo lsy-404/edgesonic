@@ -26,13 +26,14 @@ import {
   type UserInfoResponse,
 } from "openid-client";
 import { CompactSign, calculateJwkThumbprint, decodeProtectedHeader, importJWK, jwtVerify } from "jose";
-import { SESSION_TTL_SEC } from "../auth";
+import { GUEST_USERNAME, SESSION_TTL_SEC } from "../auth";
 import type { User } from "../types/entities";
 import { clampTtlToActivation, resolveActivation } from "./activation";
 import { ensureSsoSchema } from "./schema_patch";
 import { resolveSsoPolicy, type SsoEnvironment, type SsoPolicy } from "./ssoPolicy";
-import { ServiceAccessError } from "./accessAuthority";
-import { authorizeAccess } from "./identityAuthority";
+import { ServiceAccessError, type AccessAuthorization } from "./accessAuthority";
+import { authorizeAccess, type AuthorityClaims } from "./identityAuthority";
+import { projectAccess } from "./accessProjection";
 
 export const OIDC_TRANSACTION_COOKIE = "edgesonic_oidc_transaction";
 export const OIDC_TRANSACTION_TTL_SEC = 10 * 60;
@@ -720,8 +721,8 @@ export async function refreshOidcSession(
   }
   const tokens = await refreshTokenGrant(config, refreshToken, undefined, dpopHandle ? { DPoP: dpopHandle } : undefined);
   validateDpopTokenResponse(tokens.token_type, tokens.cnf, dpopHandle ? await dpopHandle.calculateThumbprint() : undefined);
-  const user = toUser(row);
-  if (!user.enabled || user.level < 1) throw new OidcFlowError("account_disabled");
+  let user = toUser(row);
+  if (!user.enabled) throw new OidcFlowError("account_disabled");
   const identity = row.sso_issuer
     ? await env.DB.prepare("SELECT subject FROM oidc_identities WHERE issuer = ? AND username = ? LIMIT 1")
       .bind(row.sso_issuer, row.username).first<{ subject: string }>()
@@ -735,6 +736,8 @@ export async function refreshOidcSession(
     throw error;
   }
   if (!access && policy.mode === "required") throw new OidcFlowError("service_access_unavailable");
+  if (access) user = await projectAccess(env, user, access);
+  if (user.level < 1) throw new OidcFlowError("account_disabled");
   const activation = access ? { enabled: false, active: true, status: "permanent" as const, until: null } : await resolveActivation(env, user);
   const activationTtl = access ? SESSION_TTL_SEC : clampTtlToActivation(activation, SESSION_TTL_SEC);
   const expiresAt = Math.floor(Date.now() / 1000) + activationTtl;
@@ -779,48 +782,103 @@ async function findMappedUser(db: D1Database, issuer: string, subject: string): 
   return row ? toUser(row) : null;
 }
 
+const USERNAME_PATTERN = /^[a-z0-9_-]{3,32}$/;
+const MAX_PROVISION_ATTEMPTS = 6;
+
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function validUsername(name: string): boolean {
+  return USERNAME_PATTERN.test(name) && name !== GUEST_USERNAME;
+}
+
+// The preferred name when it is free and valid, otherwise a sanitized form of it with a random suffix.
+function usernameCandidate(preferred: string, attempt: number): string {
+  if (attempt === 0 && validUsername(preferred)) return preferred;
+  const stem = preferred.replace(/[^a-z0-9_-]/g, "").slice(0, 27);
+  return `${stem.length >= 3 ? stem : "user"}_${randomHex(2)}`;
+}
+
+function verifiedEmail(idToken: IDToken, userInfo: UserInfoResponse): string | null {
+  const source = typeof userInfo.email === "string" ? userInfo : idToken;
+  const email = typeof source.email === "string" ? source.email.trim().toLowerCase() : "";
+  return source.email_verified === true && email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
+}
+
+// Creates the local account and its subject link in one batch. The link is
+// inserted only when the new row is the one this call created, so an existing
+// user with the same name is never adopted, and a concurrent callback for the
+// same subject leaves a single account.
+async function provisionUser(
+  env: OidcEnv,
+  issuer: string,
+  subject: string,
+  idToken: IDToken,
+  userInfo: UserInfoResponse,
+  claims: AuthorityClaims,
+): Promise<User | null> {
+  const preferredRaw = typeof userInfo.preferred_username === "string" ? userInfo.preferred_username
+    : typeof idToken.preferred_username === "string" ? idToken.preferred_username : "";
+  const preferred = preferredRaw.trim().toLowerCase();
+  const email = verifiedEmail(idToken, userInfo);
+  const level = claims.serviceIdentity === "admin" ? 2 : 1;
+  const status = claims.expiresAt === null ? "permanent" : "active_until";
+  const unlinked = "NOT EXISTS (SELECT 1 FROM oidc_identities WHERE issuer = ? AND subject = ?)";
+  for (let attempt = 0; attempt < MAX_PROVISION_ATTEMPTS; attempt++) {
+    const username = usernameCandidate(preferred, attempt);
+    const marker = `!${randomHex(24)}`;
+    const now = Math.floor(Date.now() / 1000);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO users
+          (username, master_password, level, enabled, email, email_verified, activation_status, activated_until, created_at, updated_at)
+         SELECT ?, ?, ?, 1,
+                CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?) THEN ? END,
+                CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?) THEN 1 ELSE 0 END,
+                ?, ?, ?, ?
+          WHERE ${unlinked}`,
+      ).bind(username, marker, level, attempt === 0 ? email : null, attempt === 0 ? email : null, attempt === 0 ? email : null,
+        attempt === 0 ? email : null, attempt === 0 ? email : null, status, claims.expiresAt, now, now, issuer, subject),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO oidc_identities (issuer, subject, username, created_at, last_login_at)
+         SELECT ?, ?, username, ?, ? FROM users WHERE username = ? AND master_password = ? AND ${unlinked}`,
+      ).bind(issuer, subject, now, now, username, marker, issuer, subject),
+    ]);
+    const mapped = await findMappedUser(env.DB, issuer, subject);
+    if (mapped) return mapped;
+  }
+  return null;
+}
+
 async function resolveIdentity(
   env: OidcEnv,
   issuer: string,
   subject: string,
-  _idToken: IDToken,
-  _userInfo: UserInfoResponse,
-): Promise<User> {
-  const user = await findIdentityUser(env, issuer, subject);
-  if (!user) throw new OidcFlowError("identity_not_mapped");
+  idToken: IDToken,
+  userInfo: UserInfoResponse,
+  authorize: () => Promise<AccessAuthorization | null>,
+): Promise<{ user: User; access: AccessAuthorization | null }> {
+  let user = await findIdentityUser(env, issuer, subject);
+  let access: AccessAuthorization | null | undefined;
+  if (!user) {
+    access = await authorize();
+    if (!access) throw new OidcFlowError("identity_not_mapped");
+    user = await provisionUser(env, issuer, subject, idToken, userInfo, access);
+    if (!user) throw new OidcFlowError("identity_not_mapped");
+  }
   await env.DB.prepare(
     "UPDATE oidc_identities SET last_login_at = ? WHERE issuer = ? AND subject = ?",
   ).bind(Math.floor(Date.now() / 1000), issuer, subject).run();
-  return user;
+  if (access === undefined) access = user.enabled ? await authorize() : null;
+  return { user, access };
 }
 
 // Subject → user mapping shared by the SSO callback and the studio gateway.
-// An explicit oidc_identities row wins; with shared mapping enabled, an
-// identity_accounts row is linked the same way a first SSO login links it.
 // Returns null when the subject maps to no user.
 export async function findIdentityUser(env: OidcEnv, issuer: string, subject: string): Promise<User | null> {
   await ensureSsoSchema(env);
-  const existing = await findMappedUser(env.DB, issuer, subject);
-  if (existing) return existing;
-  if (env.SSO_SHARED_IDENTITY_MAPPING === "1") {
-    const shared = await env.DB.prepare(
-      `SELECT u.username, u.master_password, u.level, u.enabled,
-              u.activation_status, u.activated_until, u.created_at, u.updated_at
-         FROM identity_accounts a
-         JOIN users u ON u.username = a.username
-        WHERE a.id = ?`,
-    ).bind(subject).first<StoredUserRow>();
-    if (shared) {
-      await env.DB.prepare(
-        `INSERT OR IGNORE INTO oidc_identities
-          (issuer, subject, username, created_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).bind(issuer, subject, shared.username, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).run();
-      const persisted = await findMappedUser(env.DB, issuer, subject);
-      if (persisted) return persisted;
-    }
-  }
-  return null;
+  return findMappedUser(env.DB, issuer, subject);
 }
 
 function callbackBase(url: URL): string {
@@ -875,17 +933,21 @@ export async function completeOidcAuthorization(
     throw new OidcFlowError("invalid_id_token");
   }
   const userInfo = await callbackStage("userinfo", () => fetchUserInfo(config, tokens.access_token, claims.sub, dpopHandle ? { DPoP: dpopHandle } : undefined));
-  const user = await callbackStage("identity_mapping", () => resolveIdentity(env, claims.iss, claims.sub, claims, userInfo));
-  if (!user.enabled || user.level < 1) throw new OidcFlowError("account_disabled");
-
-  let access;
-  try {
-    access = await callbackStage("service_access", () => authorizeAccess(env, { subject: claims.sub }));
-  } catch (error) {
-    if (error instanceof ServiceAccessError) throw new OidcFlowError(error.code);
-    throw error;
-  }
+  const authorize = async () => {
+    try {
+      return await callbackStage("service_access", () => authorizeAccess(env, { subject: claims.sub }));
+    } catch (error) {
+      if (error instanceof ServiceAccessError) throw new OidcFlowError(error.code);
+      throw error;
+    }
+  };
+  const resolved = await callbackStage("identity_mapping", () => resolveIdentity(env, claims.iss, claims.sub, claims, userInfo, authorize));
+  let user = resolved.user;
+  const access = resolved.access;
+  if (!user.enabled) throw new OidcFlowError("account_disabled");
   if (!access && policy.mode === "required") throw new OidcFlowError("service_access_unavailable");
+  if (access) user = await projectAccess(env, user, access);
+  if (user.level < 1) throw new OidcFlowError("account_disabled");
   const activation = access ? { enabled: false, active: true, status: "permanent" as const, until: null } : await resolveActivation(env, user);
   const ttlSec = access ? SESSION_TTL_SEC : clampTtlToActivation(activation, SESSION_TTL_SEC);
   const sessionToken = crypto.randomUUID().replace(/-/g, "");

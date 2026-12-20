@@ -34,7 +34,7 @@ function makeD1(sqlite: DatabaseSync, beforeIdentityInsert?: () => void): any {
         return { results: statement.all(...values) as T[], success: true, meta: {} };
       },
       async run() {
-        if (identityInsertHook && query.includes("INSERT OR IGNORE INTO oidc_identities")) {
+        if (identityInsertHook && query.includes("INSERT OR IGNORE INTO users")) {
           const hook = identityInsertHook;
           identityInsertHook = undefined;
           hook();
@@ -72,15 +72,11 @@ function buildDatabase(): DatabaseSync {
       enabled INTEGER NOT NULL DEFAULT 1,
       nickname TEXT,
       email TEXT,
+      email_verified INTEGER NOT NULL DEFAULT 0,
       activation_status TEXT NOT NULL DEFAULT 'permanent',
       activated_until INTEGER,
       created_at INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE identity_accounts (
-      id TEXT PRIMARY KEY,
-      username TEXT NOT NULL UNIQUE,
-      FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE
     );
     CREATE UNIQUE INDEX idx_users_email ON users(email) WHERE email IS NOT NULL;
     CREATE TABLE sessions (
@@ -128,13 +124,6 @@ function buildDatabase(): DatabaseSync {
     INSERT INTO users
       (username, master_password, level, enabled, email, activation_status, created_at, updated_at)
       VALUES ('existing-admin', 'x', 3, 1, 'same@example.com', 'permanent', unixepoch(), unixepoch());
-    INSERT INTO users
-      (username, master_password, level, enabled, email, activation_status, created_at, updated_at)
-      VALUES ('shared-inactive', 'x', 1, 1, 'shared@example.com', 'disabled', unixepoch(), unixepoch());
-    INSERT INTO users
-      (username, master_password, level, enabled, email, activation_status, created_at, updated_at)
-      VALUES ('shared-race', 'x', 1, 1, 'race@example.com', 'permanent', unixepoch(), unixepoch());
-    INSERT INTO identity_accounts (id, username) VALUES ('identity-shared-inactive', 'shared-inactive');
     INSERT INTO oidc_identities (issuer, subject, username, created_at, last_login_at)
       VALUES ('https://identity.example', 'person-123', 'existing-admin', unixepoch(), unixepoch());
   `);
@@ -178,7 +167,7 @@ function jsonResponse(value: unknown, status = 200): Response {
 
 type ClaimOverrides = Partial<Record<"iss" | "aud" | "exp" | "nonce" | "sub", unknown>>;
 
-function provider(options: { claims?: ClaimOverrides; signingKey?: KeyObject } = {}) {
+function provider(options: { claims?: ClaimOverrides; signingKey?: KeyObject; userinfo?: Record<string, unknown> } = {}) {
   const trusted = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const signingKey = options.signingKey || trusted.privateKey;
   const publicJwk = trusted.publicKey.export({ format: "jwk" });
@@ -248,6 +237,7 @@ function provider(options: { claims?: ClaimOverrides; signingKey?: KeyObject } =
         preferred_username: "remote-person",
         email: "same@example.com",
         roles: ["administrator"],
+        ...options.userinfo,
       });
     }
     return jsonResponse({ error: "not_found" }, 404);
@@ -356,36 +346,23 @@ async function main() {
   assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users WHERE username LIKE 'sso_%'").get() as { count: number }).count, 0);
   assert.equal((sqlite.prepare("SELECT auth_source FROM sessions WHERE token = ?").get(result.sessionToken) as { auth_source: string }).auth_source, "sso");
 
-  const sharedSubjectProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const sharedSubjectStart = await begin(sharedSubjectProvider, env);
+  const jitSubject = "identity-jit";
+  const login = async (subject: string, userinfo?: Record<string, unknown>, target = env) => {
+    const current = provider({ claims: { sub: subject }, userinfo });
+    const start = await begin(current, target);
+    return complete(current, target, start.authorizationUrl.searchParams.get("state") as string, start.cookie);
+  };
+  const userRow = (username: string) => sqlite.prepare("SELECT * FROM users WHERE username = ?").get(username) as Record<string, any> | undefined;
+  const usersBefore = (sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
   await assert.rejects(
-    () => complete(sharedSubjectProvider, env, sharedSubjectStart.authorizationUrl.searchParams.get("state") as string, sharedSubjectStart.cookie),
+    () => login(jitSubject),
     (error: unknown) => error instanceof OidcFlowError && error.code === "identity_not_mapped",
-    "shared identity mapping must remain disabled by default",
+    "an unknown subject is not provisioned without an access authority",
   );
 
-  env.SSO_SHARED_IDENTITY_MAPPING = "1";
-  const sharedMappedProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const sharedMappedStart = await begin(sharedMappedProvider, env);
-  const inactive = await complete(sharedMappedProvider, env, sharedMappedStart.authorizationUrl.searchParams.get("state") as string, sharedMappedStart.cookie);
-  assert.equal(inactive.username, "shared-inactive");
-  assert.equal(inactive.activation.status, "disabled");
-  assert.equal(inactive.activation.active, false, "shared OIDC mapping must preserve inactive activation state");
-  assert.equal(
-    (sqlite.prepare("SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?").get(ISSUER, "identity-shared-inactive") as { username: string }).username,
-    "shared-inactive",
-  );
-  const sharedRepeatProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const sharedRepeatStart = await begin(sharedRepeatProvider, env);
-  await complete(sharedRepeatProvider, env, sharedRepeatStart.authorizationUrl.searchParams.get("state") as string, sharedRepeatStart.cookie);
-  assert.equal(
-    (sqlite.prepare("SELECT COUNT(*) AS count FROM oidc_identities WHERE issuer = ? AND subject = ?").get(ISSUER, "identity-shared-inactive") as { count: number }).count,
-    1,
-    "shared mapping must be idempotent",
-  );
-
-  let accessAllowed = true;
+  let accessAllowed = false;
   let accessExpiry: number | null = Math.floor(Date.now() / 1000) + 180;
+  let accessIdentity = "user";
   const accessRequests: Record<string, unknown>[] = [];
   env.ACCESS = {
     fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -393,53 +370,104 @@ async function main() {
       return jsonResponse({
         allowed: accessAllowed,
         expiresAt: accessExpiry,
-        serviceIdentity: "user",
+        serviceIdentity: accessIdentity,
         serviceConfig: {},
-        subject: "identity-shared-inactive",
       });
     },
   } as unknown as Fetcher;
-  const accessProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const accessStart = await begin(accessProvider, env);
-  const accessResult = await complete(accessProvider, env, accessStart.authorizationUrl.searchParams.get("state") as string, accessStart.cookie);
-  assert.equal(accessResult.activation.active, true, "an active Access grant supersedes the local activation gate");
-  assert.ok(accessResult.expiresAt <= Math.floor(Date.now() / 1000) + 180, `session ${accessResult.expiresAt}, grant ${accessExpiry}`);
-  assert.deepEqual(accessRequests.at(-1), { subject: "identity-shared-inactive" });
-  assert.equal(
-    (sqlite.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(accessResult.sessionToken) as { expires_at: number }).expires_at,
-    accessResult.expiresAt,
-  );
-  accessExpiry = null;
-  const unboundedProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const unboundedStart = await begin(unboundedProvider, env);
-  const unboundedResult = await complete(unboundedProvider, env, unboundedStart.authorizationUrl.searchParams.get("state") as string, unboundedStart.cookie);
-  assert.ok(unboundedResult.expiresAt <= Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60);
-  assert.ok(unboundedResult.expiresAt > Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60);
-  accessAllowed = false;
-  const deniedAccessProvider = provider({ claims: { sub: "identity-shared-inactive" } });
-  const deniedAccessStart = await begin(deniedAccessProvider, env);
   await assert.rejects(
-    () => complete(deniedAccessProvider, env, deniedAccessStart.authorizationUrl.searchParams.get("state") as string, deniedAccessStart.cookie),
+    () => login(jitSubject),
     (error: unknown) => error instanceof OidcFlowError && error.code === "service_access_denied",
   );
-  accessAllowed = true;
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, usersBefore, "a denied subject creates no account");
 
-  sqlite.prepare("INSERT INTO identity_accounts (id, username) VALUES (?, ?)").run("identity-race", "shared-race");
+  accessAllowed = true;
+  const provisioned = await login(jitSubject);
+  assert.equal(provisioned.username, "remote-person");
+  assert.equal(provisioned.level, 1);
+  assert.deepEqual(accessRequests.at(-1), { subject: jitSubject });
+  const created = userRow("remote-person") as Record<string, any>;
+  assert.equal(created.level, 1);
+  assert.equal(created.activation_status, "active_until");
+  assert.equal(created.activated_until, accessExpiry);
+  assert.equal(created.email, null, "an unverified email claim is not stored");
+  assert.match(created.master_password, /^!/, "a provisioned account has no usable local password");
+  assert.equal(
+    (sqlite.prepare("SELECT username FROM oidc_identities WHERE issuer = ? AND subject = ?").get(ISSUER, jitSubject) as { username: string }).username,
+    "remote-person",
+  );
+  assert.equal(provisioned.activation.active, true, "an active Access grant supersedes the local activation gate");
+  assert.ok(provisioned.expiresAt <= Math.floor(Date.now() / 1000) + 180, `session ${provisioned.expiresAt}, grant ${accessExpiry}`);
+  assert.equal(
+    (sqlite.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(provisioned.sessionToken) as { expires_at: number }).expires_at,
+    provisioned.expiresAt,
+  );
+
+  await login(jitSubject);
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS count FROM oidc_identities WHERE issuer = ? AND subject = ?").get(ISSUER, jitSubject) as { count: number }).count,
+    1,
+    "provisioning is idempotent",
+  );
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, usersBefore + 1);
+
+  sqlite.prepare("INSERT INTO subsonic_credentials (id, username, password, expires_at) VALUES ('cred-jit', 'remote-person', 'p', NULL)").run();
+  accessIdentity = "admin";
+  accessExpiry = null;
+  const promoted = await login(jitSubject);
+  assert.equal(promoted.level, 2, "an admin service identity projects to level 2");
+  assert.equal(userRow("remote-person")?.activation_status, "permanent");
+  assert.equal(userRow("remote-person")?.activated_until, null);
+  assert.equal((sqlite.prepare("SELECT expires_at FROM subsonic_credentials WHERE id = 'cred-jit'").get() as { expires_at: number | null }).expires_at, null);
+  assert.ok(promoted.expiresAt > Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60);
+  accessIdentity = "user";
+  accessExpiry = Math.floor(Date.now() / 1000) + 3600;
+  const demoted = await login(jitSubject);
+  assert.equal(demoted.level, 1);
+  assert.equal(userRow("remote-person")?.activated_until, accessExpiry);
+  assert.equal((sqlite.prepare("SELECT expires_at FROM subsonic_credentials WHERE id = 'cred-jit'").get() as { expires_at: number }).expires_at, accessExpiry);
+
+  const updatedAt = userRow("remote-person")?.updated_at;
+  sqlite.prepare("UPDATE users SET updated_at = 1 WHERE username = 'remote-person'").run();
+  await login(jitSubject);
+  assert.equal(userRow("remote-person")?.updated_at, 1, "an unchanged grant writes nothing");
+  assert.ok(typeof updatedAt === "number");
+
+  const collided = await login("identity-collision", { preferred_username: "Remote-Person", email: "same@example.com", email_verified: true });
+  assert.notEqual(collided.username, "remote-person", "a taken name never attaches to the existing user");
+  assert.match(collided.username, /^remote-person_[0-9a-f]{4}$/);
+  assert.match(collided.username, /^[a-z0-9_-]{3,32}$/);
+  assert.equal(userRow(collided.username)?.email, null, "an email used by another user is not stored");
+  assert.equal(
+    (sqlite.prepare("SELECT username FROM oidc_identities WHERE subject = 'identity-collision'").get() as { username: string }).username,
+    collided.username,
+  );
+
+  const odd = await login("identity-odd", { preferred_username: "A!", email: "odd@example.com", email_verified: true });
+  assert.match(odd.username, /^user_[0-9a-f]{4}$/);
+  assert.equal(userRow(odd.username)?.email, "odd@example.com", "a verified, unused email is stored");
+
+  const fresh = await login("identity-fresh", { preferred_username: "Fresh-Name" });
+  assert.equal(fresh.username, "fresh-name", "the preferred name is lowercased");
+
+  const levelThree = await login("person-123");
+  assert.equal(levelThree.level, 3, "a local administrator keeps level 3 under any grant");
+  assert.equal(userRow("existing-admin")?.activation_status, "permanent");
+
   const raceEnv = environment(sqlite, () => {
     sqlite.prepare(
       "INSERT INTO oidc_identities (issuer, subject, username, created_at, last_login_at) VALUES (?, ?, ?, unixepoch(), unixepoch())",
     ).run(ISSUER, "identity-race", "existing-admin");
   });
-  raceEnv.SSO_SHARED_IDENTITY_MAPPING = "1";
-  const raceProvider = provider({ claims: { sub: "identity-race" } });
-  const raceStart = await begin(raceProvider, raceEnv);
-  const raceResult = await complete(raceProvider, raceEnv, raceStart.authorizationUrl.searchParams.get("state") as string, raceStart.cookie);
+  raceEnv.ACCESS = env.ACCESS;
+  const raceResult = await login("identity-race", undefined, raceEnv);
   assert.equal(raceResult.username, "existing-admin", "a competing persisted mapping must determine the session user");
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users WHERE username LIKE 'remote-person%'").get() as { count: number }).count, 2, "the lost race creates no account");
 
   const second = await begin(currentProvider, env);
   const repeated = await complete(currentProvider, env, second.authorizationUrl.searchParams.get("state") as string, second.cookie);
   assert.equal(repeated.username, result.username);
-  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, 3);
+  assert.equal(repeated.level, 3);
 
   const stateProvider = provider();
   const stateStart = await begin(stateProvider, env);
@@ -493,14 +521,16 @@ async function main() {
   );
 
   sqlite.prepare("DELETE FROM oidc_identities WHERE issuer = ? AND subject = ?").run(ISSUER, "person-123");
+  accessAllowed = false;
+  const usersBeforeUnmapped = (sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count;
   const unmappedProvider = provider();
   const unmappedStart = await begin(unmappedProvider, env);
   await assert.rejects(
     () => complete(unmappedProvider, env, unmappedStart.authorizationUrl.searchParams.get("state") as string, unmappedStart.cookie),
-    (error: unknown) => error instanceof OidcFlowError && error.code === "identity_not_mapped",
-    "an unmapped OIDC identity must be rejected without creating a synthetic user",
+    (error: unknown) => error instanceof OidcFlowError && error.code === "service_access_denied",
+    "an unmapped OIDC identity without an Access grant must be rejected without creating a user",
   );
-  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users WHERE username LIKE 'sso_%'").get() as { count: number }).count, 0);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, usersBeforeUnmapped);
 
   assert.match(clearOidcTransactionCookie(`${APP_ORIGIN}/callback`), /Max-Age=0/);
   console.log("OIDC authorization, verification, mapping, and transaction-cookie checks passed");
