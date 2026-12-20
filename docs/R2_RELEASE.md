@@ -109,21 +109,6 @@ the [Backblaze pricing page](https://www.backblaze.com/cloud-storage/pricing)
 for current terms and the
 [R2 pricing page](https://developers.cloudflare.com/r2/pricing/).
 
-## Alternative: R2 Infrequent Access lifecycle rule
-
-An R2 object lifecycle rule can transition `objects/` to Infrequent Access
-without a second provider. IA storage is $0.01 per GB-month, reads cost $0.01
-per GB retrieved and operations cost twice Standard, and each object has a
-30-day minimum storage duration. Tracks stay in R2 and play with no re-warm.
-
-Do not apply both to the same objects. A file the rule has moved to IA costs a
-retrieval fee when the release job reads it, and deleting an IA object inside
-its 30 days still bills the remaining days. Pick one: IA when simplicity matters
-more than the lower price, release when R2 should hold only played tracks.
-To choose the class by play frequency instead of age, see
-[R2_STORAGE_CLASS.md](R2_STORAGE_CLASS.md); combine it with release only with a
-larger release `idleDays`.
-
 ## Limits
 
 - The target must be a library source, so scans index what release writes.

@@ -113,11 +113,6 @@ statsRoutes.get("/stats/storage", async (c) => {
     } while (r2Cursor);
   } catch { /* R2 list failed — show count without bytes */ }
 
-  const iaRow = await db
-    .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM storage_objects WHERE storage_class <> 'Standard'")
-    .first<{ bytes: number }>();
-  const r2IaBytes = iaRow?.bytes ?? 0;
-
   const freeAllocStr = await getFeatureString(c.env, "r2_free_allocation_gb", "10");
   const freeAllocationGb = Math.max(0, parseFloat(freeAllocStr) || 10);
 
@@ -125,7 +120,6 @@ statsRoutes.get("/stats/storage", async (c) => {
     ok: true,
     breakdown: breakdownResult.results,
     r2CoverCount,
-    r2IaBytes,
     r2CoverBytes,
     freeAllocationGb,
   });

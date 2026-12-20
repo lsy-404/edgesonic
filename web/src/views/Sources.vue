@@ -601,64 +601,10 @@ async function runRelease() {
   releaseBusy.value = "";
 }
 
-interface R2ClassConfig { enabled: boolean; demoteMargin: number; promoteMargin: number; horizonMonths: number; dailyLimitMb: number }
-interface R2ClassRun { ts?: number; demoted?: number; failed?: number; bytes?: number }
-interface R2ClassPreview {
-  breakEvenReadsPerMonth: number;
-  standard: { count: number; bytes: number }; infrequentAccess: { count: number; bytes: number };
-  demote: { count: number; bytes: number }; monthlyCostUsd: { allStandard: number; model: number };
-}
-
-const classConfig = ref<R2ClassConfig>({ enabled: false, demoteMargin: 0.5, promoteMargin: 1.5, horizonMonths: 3, dailyLimitMb: 10240 });
-const classLastRun = ref<R2ClassRun | null>(null);
-const classPreview = ref<R2ClassPreview | null>(null);
-const classBusy = ref<"" | "save" | "preview" | "run">("");
-
-async function loadStorageClass() {
-  if (!hasPerm("manage_sources")) return;
-  try {
-    const data = JSON.parse(await storageFetch("sources/r2StorageClass"));
-    classConfig.value = data.config;
-    classLastRun.value = data.lastRun;
-  } catch { /* card stays at defaults */ }
-}
-
-async function saveStorageClass() {
-  classBusy.value = "save";
-  try {
-    const data = JSON.parse(await storagePost("sources/r2StorageClass", classConfig.value));
-    if (!data.ok) throw new Error(data.error);
-    classPreview.value = null;
-    showToast(t("sources.r2StorageClass.saved"));
-  } catch { showToast(t("sources.r2StorageClass.saveFailed"), "error"); }
-  classBusy.value = "";
-}
-
-async function previewStorageClass() {
-  classBusy.value = "preview";
-  try {
-    classPreview.value = JSON.parse(await storageFetch("sources/r2StorageClass/preview"));
-  } catch { showToast(t("sources.r2StorageClass.previewFailed"), "error"); }
-  classBusy.value = "";
-}
-
-async function runStorageClass() {
-  classBusy.value = "run";
-  try {
-    const data = JSON.parse(await storagePost("sources/r2StorageClass/run", {}));
-    if (!data.ok) throw new Error(data.error);
-    classLastRun.value = { ts: Math.floor(Date.now() / 1000), ...data.result };
-    classPreview.value = null;
-    showToast(t("sources.r2StorageClass.runDone", { demoted: data.result.demoted, failed: data.result.failed }));
-  } catch { showToast(t("sources.r2StorageClass.runFailed"), "error"); }
-  classBusy.value = "";
-}
-
 onMounted(async () => {
   mounted = true;
   document.addEventListener("visibilitychange", handleVisibilityChange);
   void loadRelease();
-  void loadStorageClass();
   await load();
   if (!mounted) return;
   await pollScanStatus();
@@ -760,30 +706,6 @@ onUnmounted(() => {
         <span v-if="releasePreview" class="field-hint span-all">{{ t("sources.r2Release.previewResult", { count: releasePreview.count, size: formatBytes(releasePreview.bytes), cost: releasePreview.monthlySavingUsd.toFixed(2) }) }}</span>
         <span v-if="releaseLastRun?.ts" class="field-hint span-all">
           {{ t("sources.r2Release.lastRun", { time: new Date(releaseLastRun.ts * 1000).toLocaleString(), released: (releaseLastRun.released ?? 0) + (releaseLastRun.alreadyOnTarget ?? 0), size: formatBytes(releaseLastRun.bytes ?? 0), failed: releaseLastRun.failed ?? 0 }) }}
-        </span>
-      </div>
-    </div>
-
-    <div v-if="hasPerm('manage_sources')" class="card release-card">
-      <div class="card-header"><span class="card-title">{{ t("sources.r2StorageClass.title") }}</span></div>
-      <span class="field-hint release-intro">{{ t("sources.r2StorageClass.hint") }}</span>
-      <div class="form-grid-2">
-        <div class="form-group enabled-row span-all">
-          <label class="form-label enabled-label">{{ t("sources.r2StorageClass.enabled") }}</label>
-          <FluentSwitch :aria-label="t('sources.r2StorageClass.enabled')" v-model="classConfig.enabled" />
-        </div>
-        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.demoteMargin") }}</label><input v-model.number="classConfig.demoteMargin" type="number" min="0.01" max="100" step="0.1" class="form-input" /></div>
-        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.promoteMargin") }}</label><input v-model.number="classConfig.promoteMargin" type="number" min="0.01" max="100" step="0.1" class="form-input" /></div>
-        <div class="form-group"><label class="form-label">{{ t("sources.r2StorageClass.horizonMonths") }}</label><input v-model.number="classConfig.horizonMonths" type="number" min="1" max="120" step="1" class="form-input" /></div>
-        <div class="form-group span-all"><label class="form-label">{{ t("sources.r2StorageClass.dailyLimitMb") }}</label><input v-model.number="classConfig.dailyLimitMb" type="number" min="1" class="form-input" /></div>
-        <div class="release-actions span-all">
-          <button class="btn-primary" :disabled="classBusy !== ''" @click="saveStorageClass">{{ t("sources.save") }}</button>
-          <button class="btn-secondary" :disabled="classBusy !== ''" @click="previewStorageClass">{{ t("sources.r2StorageClass.refresh") }}</button>
-          <button class="btn-secondary" :disabled="classBusy !== '' || !classConfig.enabled" @click="runStorageClass">{{ classBusy === "run" ? t("sources.r2StorageClass.running") : t("sources.r2StorageClass.runNow") }}</button>
-        </div>
-        <span v-if="classPreview" class="field-hint span-all">{{ t("sources.r2StorageClass.previewResult", { standardCount: classPreview.standard.count, standardSize: formatBytes(classPreview.standard.bytes), iaCount: classPreview.infrequentAccess.count, iaSize: formatBytes(classPreview.infrequentAccess.bytes), demoteCount: classPreview.demote.count, demoteSize: formatBytes(classPreview.demote.bytes), breakEven: classPreview.breakEvenReadsPerMonth.toFixed(2), allStandard: classPreview.monthlyCostUsd.allStandard.toFixed(2), model: classPreview.monthlyCostUsd.model.toFixed(2) }) }}</span>
-        <span v-if="classLastRun?.ts" class="field-hint span-all">
-          {{ t("sources.r2StorageClass.lastRun", { time: new Date(classLastRun.ts * 1000).toLocaleString(), demoted: classLastRun.demoted ?? 0, size: formatBytes(classLastRun.bytes ?? 0), failed: classLastRun.failed ?? 0 }) }}
         </span>
       </div>
     </div>

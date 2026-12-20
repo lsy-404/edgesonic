@@ -27,7 +27,7 @@ r2ReleaseRoutes.post("/sources/r2Release", permissionMiddleware("manage_sources"
 
 r2ReleaseRoutes.get("/sources/r2Release/preview", permissionMiddleware("manage_sources"), async (c) => {
   const { count, bytes } = await previewR2Release(c.env, await getR2ReleaseConfig(c.env));
-  return c.json({ ok: true, count, bytes, monthlySavingUsd: r2MonthlyStorageUsd(bytes, 0) });
+  return c.json({ ok: true, count, bytes, monthlySavingUsd: r2MonthlyStorageUsd(bytes) });
 });
 
 r2ReleaseRoutes.post("/sources/r2Release/run", permissionMiddleware("manage_sources"), async (c) => {

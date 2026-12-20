@@ -13,7 +13,6 @@ import { createQueries } from "../../db/queries";
 import { parseStorageUri } from "../../adapters/index";
 import type { StreamResult } from "../../adapters/index";
 import { createR2Adapter } from "../../adapters/r2";
-import { noteIaRead } from "../../utils/r2StorageClass";
 import { urlAdapter } from "../../adapters/url";
 import { createWebDAVAdapter } from "../../adapters/webdav";
 import { createSubsonicAdapter } from "../../adapters/subsonic";
@@ -47,8 +46,8 @@ const downloadHandler = async (c: Context): Promise<Response> => {
   // Callers pass a song_masters id; resolve it to its top instance the way
   // streamHandler does. A raw 'si-' instance id is still accepted.
   const instance = id.startsWith("si-")
-    ? await queries.getSongInstance(id, true)
-    : (await queries.getSongInstances(id, true))[0] ?? null;
+    ? await queries.getSongInstance(id)
+    : (await queries.getSongInstances(id))[0] ?? null;
 
   if (!instance || instance.missing === 1) {
     return c.text(subsonicError(70, "File not found"), 404, {
@@ -58,13 +57,6 @@ const downloadHandler = async (c: Context): Promise<Response> => {
 
   const parsed = parseStorageUri(instance.storage_uri);
   const range = c.req.header("Range");
-  try {
-    const execCtx = c.executionCtx as unknown as ExecutionContext<unknown>;
-    noteIaRead(env, (p) => execCtx.waitUntil(p), instance, range);
-  } catch {
-    // no ExecutionContext (tests): reads are not recorded
-  }
-
   let fileName = `${id}.${instance.suffix}`;
   try {
     const master = await queries.getSongMaster(instance.master_id);

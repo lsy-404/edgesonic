@@ -24,7 +24,6 @@ import {
   AUDIO_MAX_AGE_SEC, COVER_MAX_AGE_SEC, applyPrivateCache, etagMatches, instanceEtag,
 } from "../../utils/httpCache";
 import type { TranscodeProfile, TranscodeInput } from "../../transcode/engine";
-import { noteIaRead } from "../../utils/r2StorageClass";
 import { presignR2Get, isR2PresignHealthy } from "../../utils/r2presign";
 import { selectSongSource } from "./sources";
 import { streamStoredFile } from "../../utils/fileAudio";
@@ -209,7 +208,7 @@ const streamHandler = async (c: Context) => {
     ).bind(id).first<{ master_id: string }>();
     if (row?.master_id) resolvedId = row.master_id;
   }
-  const instances = await queries.getSongInstances(resolvedId, true);
+  const instances = await queries.getSongInstances(resolvedId);
 
   if (instances.length === 0) return c.text(subsonicError(70, "Song not found"), 404, { "Content-Type": "application/xml; charset=UTF-8" });
 
@@ -312,13 +311,6 @@ const streamHandler = async (c: Context) => {
   const parsed = parseStorageUri(selected.storage_uri);
   const range = c.req.header("Range") || undefined;
   let result: StreamResult;
-
-  try {
-    const execCtx = c.executionCtx as unknown as ExecutionContext<unknown>;
-    noteIaRead(env, (p) => execCtx.waitUntil(p), selected, range);
-  } catch {
-    // no ExecutionContext (tests): reads are not recorded
-  }
 
   //
  // When the chosen instance is on a presign-capable scheme AND the request
