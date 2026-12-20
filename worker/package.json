@@ -1,6 +1,6 @@
 {
   "name": "edgesonic",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "Serverless Subsonic-compatible music streaming on Cloudflare Workers",
   "type": "module",
   "scripts": {
