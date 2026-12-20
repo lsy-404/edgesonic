@@ -57,7 +57,7 @@ SSO_MODE = "disabled"
 # is not required; required mode denies application access without it.
 # [[services]]
 # binding = "ACCESS"
-# service = "personal-sso"
+# service = "your-identity-worker"
 # entrypoint = "EdgeSonicAccessConnector"
 # R2Bucket bindings don't expose their own bucket name at runtime, so this
 # must mirror the [[r2_buckets]] bucket_name below exactly — it drives the R2

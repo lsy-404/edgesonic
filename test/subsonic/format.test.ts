@@ -3,7 +3,7 @@
 //
 // Verifies the f=json conversion pipeline (middleware/format.ts) against the
 // OpenSubsonic spec + reference-server behaviour observed on
-// imusic.wuyilingwei.com (music-tag-web):
+// a music-tag-web deployment:
 //  * numeric/boolean attributes emit as JSON numbers/booleans, by NAME
 //  * known list children are ALWAYS arrays, even with 1 element
 //  * single objects at response root (getAlbum's album) stay objects
