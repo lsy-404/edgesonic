@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Backing-track detection shared by the "hide instrumentals" list filter and
 // the library diagnostics track planner.

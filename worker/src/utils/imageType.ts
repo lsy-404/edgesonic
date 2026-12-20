@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Embedded artwork rarely declares a usable media type: ID3v2.3 permits the
 // bare format strings "PNG"/"JPG", taggers write "-->" for link frames, and

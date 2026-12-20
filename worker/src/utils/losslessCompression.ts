@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 import { createStableObjectId, createStableObjectKey } from "./storageObjects";
 import { r2KeyFromUri } from "./storageResolver";

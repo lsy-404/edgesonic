@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // WebDAV presign is a known credential-exposure trade-off: the redirect URL
 // carries the upstream account so the browser can fetch bytes directly. These

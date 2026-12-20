@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 // Run: pnpm exec tsx test/frontend/lyric_progress.test.ts
 
 import { cuePlaybackProgress } from "../../web/src/lib/lyricProgress";

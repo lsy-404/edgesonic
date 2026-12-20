@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Average bitrate of a stored track. Parsers report the rate of whatever they
 // were handed, and the browser pool hands them head+tail slices, so a reported

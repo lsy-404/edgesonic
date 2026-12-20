@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // instance lands on path 2 (UPDATE + tag_scanned=0). Default scans should
 // still skip unchanged files (the 051 behaviour).

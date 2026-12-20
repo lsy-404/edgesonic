@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 import { buildStarTetrahedron, sub, cross, type Vec3 } from "../../lib/metatron3d";
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // browser-pool re-check that (A) hands song_instances the worker's embedded
 // parser couldn't read (tag_scanned=2 — unsupported container format or a

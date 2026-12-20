@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 export async function offlineOwnerId(db: D1Database, username: string, sessionId: string, create = false): Promise<string | null> {
   // Recheck the cookie session in the same query so a deleted account cannot read its replacement's ID.

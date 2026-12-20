@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // The server-side auto-updater (worker/src/utils/autoupdate.ts) health-checks
 // by parsing the JSON /edgesonic/version response and comparing the version

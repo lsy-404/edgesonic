@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 //
 // Demo mode store. Mirrors the `demoMode` flag returned by /edgesonic/version
 // so any component can render demo-aware UI (locked toggles, reset banner,

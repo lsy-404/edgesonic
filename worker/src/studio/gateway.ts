@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Workers RPC entrypoint for a trusted sibling Worker on the same account.
 // Named entrypoints are reachable only through a service binding that names

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Regression for a production 500: GET /storage/scan/start?id=r2-local&force=1
 // returned `D1_ERROR: FOREIGN KEY constraint failed` the first time anyone

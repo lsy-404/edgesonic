@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // R2 storage class by expected cost. The daily scan demotes idle Standard
 // objects whose estimated read rate is below break-even; plays of an

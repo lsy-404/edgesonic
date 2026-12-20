@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // 044 Sharing — unit tests for queries layer + permission semantics + public
 // /share/:id behaviour (existence / expiry / view counting).

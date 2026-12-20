@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // /storage/sources/* bucket per the 4-tier API refactor. All endpoints require
 // a web-session credential (enforced by auth.ts prefix check) plus the

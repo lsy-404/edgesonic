@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 export const WORK_TASK_TYPES = ["metadata", "transcode", "scrape", "lossless"] as const;
 

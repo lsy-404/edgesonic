@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Regression coverage for clone identity mapping:
 //  1. upsertMaster reuses an existing local song_master when upstream id differs

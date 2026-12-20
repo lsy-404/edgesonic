@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Playlist CRUD — unit tests for the queries layer and permission semantics.
 // Strategy: in-memory SQLite (node:sqlite) wrapped in a minimal D1 shim, then

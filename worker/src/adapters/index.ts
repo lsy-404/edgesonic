@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 export interface StorageAdapter {
   stream(uri: string, range?: string): Promise<StreamResult>;

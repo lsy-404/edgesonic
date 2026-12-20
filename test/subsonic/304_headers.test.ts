@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 //
 // Regression test for the 302/304 hang chain described in task 265:
 //  - A 304 response MUST NOT carry Content-Length / Content-Range / Content-

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 import { runUploadPipeline } from "../../web/src/lib/uploadPipeline";
 import { audioKindAtIndex, classifyUploadItems, normalizeAudioOrder } from "../../web/src/lib/uploadQueue";

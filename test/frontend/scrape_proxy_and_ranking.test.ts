@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 import { search as searchNetEase } from "../../shared/scrape/netease";
 import { resolveResult, searchAll } from "../../shared/scrape";

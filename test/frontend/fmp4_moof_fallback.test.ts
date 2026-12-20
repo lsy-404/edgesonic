@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // 116 — fragmented-MP4 lyrics fallback (web/src/workers/taskExecutor.ts).
 //

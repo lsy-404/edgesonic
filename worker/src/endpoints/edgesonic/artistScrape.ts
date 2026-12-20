@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // EdgeSonic-private artist scrape surface. Sits under /edgesonic/* (web
 // session) — deliberately NOT under /rest/* (OpenSubsonic protocol).

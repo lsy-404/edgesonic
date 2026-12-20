@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Network diagnostics for media transfers. Completed requests surface through
 // PerformanceObserver; requests that hang never produce a timing entry, so an

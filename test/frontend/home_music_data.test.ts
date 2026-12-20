@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { albumsFromXml, isSuccessfulSubsonicResponse, shuffled, tracksFromXml } from "../../web/src/lib/homeMusic";
 
 let failures = 0;

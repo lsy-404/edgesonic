@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { getProfile } from "../transcode/profiles";
 import { getEffectivePermissions } from "../utils/permissions";
 import { withMcpPrincipal, type McpPrincipal } from "./context";

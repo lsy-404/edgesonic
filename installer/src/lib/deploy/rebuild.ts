@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Deleting the script drops everything attached to it: bindings, secrets,
 // schedules, Durable Object namespaces, its static asset store and its custom

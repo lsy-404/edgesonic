@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { type MessageKind, type MessagePresentation, type UserMessage, useAuth } from "../api";

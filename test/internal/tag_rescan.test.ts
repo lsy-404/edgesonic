@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // POST /tag/rescan (Library.vue batch toolbar "重新扫描" action).
 // Given a set of song master ids, resets tag_scanned=0 on their 'original'

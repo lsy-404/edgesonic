@@ -1,6 +1,6 @@
 
 <script setup lang="ts">
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import type { CSSProperties } from "vue";
 import { useRoute, useRouter } from "vue-router";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Regression coverage for 259: artistScrapeRoutes registers all three routes
 // ("/artistScrape/search", "/artistScrape/cover", "/artistScrape/bio") at the

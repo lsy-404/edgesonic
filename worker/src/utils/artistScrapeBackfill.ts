@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Cron-driven batch backfill: scans artists missing biography / image_url
 // and tries each enabled source (netease / qmusic / lastfm) in the admin-

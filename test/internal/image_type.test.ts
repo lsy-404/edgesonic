@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Cover media types are decided from the artwork bytes because embedded tags
 // declare values clients cannot use ("PNG", "-->", empty).

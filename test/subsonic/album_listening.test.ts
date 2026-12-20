@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 import { createQueries } from "../../worker/src/db/queries";
 import { createDb, makeD1 } from "../helpers/albumListeningDb";

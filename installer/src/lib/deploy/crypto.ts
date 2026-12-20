@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Ported near-verbatim from worker/src/utils/autoupdate.ts — crypto.subtle and
 // manual base64 chunking are Web-standard APIs available in browsers too.

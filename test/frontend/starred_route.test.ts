@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Contract checks for the standalone liked-library route.
 // Run: pnpm exec tsx test/frontend/starred_route.test.ts

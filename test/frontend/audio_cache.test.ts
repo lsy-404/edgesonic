@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // LRU fallback + weighted (freq + recency + size/duration efficiency) eviction
 // core + no-IndexedDB degradation for the manual audio cache.

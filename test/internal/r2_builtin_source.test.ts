@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // R2 is the built-in storage backend accessed via the native
 // MUSIC_BUCKET binding; uploads/clone/hotcache/transcode all hardcode

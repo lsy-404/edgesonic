@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 ﻿// Subsonic 1.16.1 user management endpoints, exposed at /rest/*.
 //

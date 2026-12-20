@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 export interface ScrobbleSubmission { id: string; time: number }
 
 export async function getListeningHistoryRevision(db: D1Database, username: string): Promise<number | null> {

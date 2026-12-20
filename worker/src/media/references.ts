@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { MediaLoaderError, type MediaSession } from "./loader";
 
 export type ExternalProvider = "youtube" | "bilibili";

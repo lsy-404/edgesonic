@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // dedupKey + plain INSERT OR IGNORE is a *one-shot-ever* mechanism:
 // once a row with that deterministic id lands in a terminal state

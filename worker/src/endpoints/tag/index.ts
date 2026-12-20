@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // requires a web-session credential (auth.ts prefix check) plus the relevant
 // permission (edit_tags / manage_sources / manage_files).

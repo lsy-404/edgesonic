@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { MediaLoaderError, requestMedia } from "./loader";
 import type { ExternalProvider } from "./references";
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Studio gateway: subject → user mapping, the relay allowlist, and relayed
 // requests running through the real auth/permission/route stack as the

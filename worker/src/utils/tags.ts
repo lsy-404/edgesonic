@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Minimal embedded-tag readers for the scan pipeline.
 // Supported: ID3v2 (mp3, and the "id3 " chunk inside WAV), FLAC VORBIS_COMMENT.

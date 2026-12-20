@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // FLAC PICTURE blocks with an empty MIME string (seen in Lavf-muxed release
 // files) make Chrome's demuxer hard-fail the whole file. rebuildTagPrefix

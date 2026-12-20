@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { isKnownMetadataIdentity } from "../../../shared/metadataRetrievalMatch";
 import { albumTitleKey, artistKey, songTitleKey } from "./libraryDiagnostics";
 import { isObjectTitle } from "./storageMetadata";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Studio gateway operations, kept free of `cloudflare:workers` so tests can
 // drive them directly. The subject is the ID system's `sub`, mapped to a user

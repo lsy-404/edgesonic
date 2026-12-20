@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Shared scrape primitives. Both /tag/scrape (song search + lyrics) and
 // /edgesonic/artistScrape (artist search + bio + cover) use these so we

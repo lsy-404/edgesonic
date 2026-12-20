@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Account activation surface: self-service status/redeem (open to inactive
 // sessions — authMiddleware allowlists these two paths) and the admin side

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 //
 // The file browser's context menu and folder rename. There is no DOM shim in
 // this repo (the other .vue suites render through Vue's SSR path, which never

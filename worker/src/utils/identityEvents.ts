@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Receiver for the identity service's entitlement events (RFC 8935 push of RFC 8417 tokens).
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from "jose";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Worker script-version multipart uploads and asset chunks (CONTRACT.md §4)
 // run a few MB each — this ceiling stays comfortably above real payloads

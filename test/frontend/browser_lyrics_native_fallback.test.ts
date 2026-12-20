@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // music-metadata's Vorbis/FLAC tag mapper only promotes the bare
 // `LYRICS` field into `common.lyrics` (node_modules/music-metadata/lib/ogg/

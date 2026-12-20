@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Authentication rules: login throttling, credential length and character
 // limits, token lifetime and session handling, password storage, and the

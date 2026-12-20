@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Coverage for the clone "follow the upstream original path" chain:
 //  1. originalPathToR2Key boundary cases (traversal segments, Windows drives,

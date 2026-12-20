@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { advanceLibraryChecks, fieldMask, metadataFields, type MetadataField } from "../utils/libraryCheckIndex";
 import { checkDuplicatePage } from "../utils/duplicateIndex";
 import { findDuplicateSongs, loadCatalogSnapshot, type DuplicateSongGroup } from "../utils/libraryDiagnostics";

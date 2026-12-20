@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 //  1. Stamp every submission with [<task_type>:<task.id[0..8]>] prefix
 //  2. Clamp at 500 chars

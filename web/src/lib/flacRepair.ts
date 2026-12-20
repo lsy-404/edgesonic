@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Some third-party taggers write FLAC PICTURE metadata blocks with an empty
 // MIME string (length 0). Chrome's FFmpeg demuxer treats that as fatal and

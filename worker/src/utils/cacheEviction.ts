@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // cron-driven cache TTL sweep. hotcache.ts's evictExpired/evictForRoom
 // only run when a source actually gets a new cache write, so a source that's

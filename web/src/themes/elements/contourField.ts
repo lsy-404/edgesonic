@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Endfield's background: a flat 2D "calibration route matrix" — quantized
 // elevation contour lines over a noise field, staggered top-band-first

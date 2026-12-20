@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Authorization model checks: permission-level enforcement, object ownership
 // (IDOR), upload authorization, clone isolation and cross-user data isolation.

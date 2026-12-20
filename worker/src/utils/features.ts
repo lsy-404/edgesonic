@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Feature flags: D1 (`features` / `feature_strings`) is the source of truth,
 // fronted by an in-isolate WeakMap memory cache (60s TTL).

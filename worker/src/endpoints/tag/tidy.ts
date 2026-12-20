@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Move song files into a consistent folder layout driven by a template like
 // `{albumArtist}/{album}/{track:02d} - {title}`. Only R2 and WebDAV

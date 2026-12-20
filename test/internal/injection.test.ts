@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Input-validation rules for the request surface: SQL payloads must stay bound
 // values, identifiers must come from whitelists, upload paths must not escape

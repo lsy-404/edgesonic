@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // kept verbatim during the bucket refactor.
 // features/*, users/setAvatar all return JSON). The Subsonic-XML shape was a

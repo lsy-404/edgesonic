@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // follow-up on 123 (WAV cover/metadata fix): "没找到信息的情况下所有格式都应该
 // 拉取全歌找确认没有任何元信息字段" — when the head(+tail) scan window finds nothing, ALL

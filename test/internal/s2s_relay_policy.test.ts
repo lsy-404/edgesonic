@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // 178 (OpenSubsonic #254): S2S relay policy derivation + outbound
 // X-OpenSubsonic-Path loop-prevention header.

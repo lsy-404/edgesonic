@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 //  A. worker/src/utils/tags.ts — embedded lyrics (ID3v2 USLT, FLAC vorbis
 //    LYRICS/SYNCEDLYRICS/UNSYNCEDLYRICS) + disc number (TPOS/DISCNUMBER),

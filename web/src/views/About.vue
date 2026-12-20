@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
@@ -98,14 +98,14 @@ const dependencies: Array<{ name: string; version: string; license: string; url:
       <div class="license-box">
         <p>
           {{ t('about.license_text') || 'EdgeSonic is licensed under the' }}
-          <strong>AGPL-3.0 NC</strong>
+          <strong>AGPL-3.0 under Responsible Source</strong>
         </p>
         <p>
           {{ t('about.license_desc') || 'This means that if you modify and use EdgeSonic over a network, you must make your modifications available to other users under the same license.' }}
         </p>
         <p>
           <a href="https://github.com/lsy-404/edgesonic/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
-            {{ t('about.read_license') || 'Read the full AGPL-3.0 NC license' }}
+            {{ t('about.read_license') || 'Read the full AGPL-3.0 under Responsible Source license' }}
           </a>
         </p>
       </div>

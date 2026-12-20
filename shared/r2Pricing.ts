@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // R2 storage prices in USD per GB-month; Standard moves to the second rate on 2027-03-15.
 export const R2_STANDARD_RATES: { from: number; perGb: number }[] = [

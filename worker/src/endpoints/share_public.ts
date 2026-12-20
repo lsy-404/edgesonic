@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // API refactor. It sits OUTSIDE /rest/* so authMiddleware can't intercept it,
 // and outside the new /tag /storage /edgesonic buckets too — anonymous visitors

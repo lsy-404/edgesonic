@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Pure helpers for the account-activation feature: response parsing, display
 // state derivation, backend error → i18n key mapping, and datetime-local

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Client-side embedded-cover extraction from buffered audio bytes (cover-404
 // fallback). Synthetic FLAC PICTURE and ID3v2 APIC fixtures.

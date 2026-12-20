@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 //  1. "wav不能正确的识别封面" — locateEmbeddedPicture (worker/src/utils/tags.ts)
 //    only recognized ID3/FLAC magic bytes at buffer start; a WAV file

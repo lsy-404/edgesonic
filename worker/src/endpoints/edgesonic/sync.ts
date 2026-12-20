@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Per-user peer-sync config (any signed-in non-guest). Stored in user_settings
 // alongside the Last.fm key. The peer password is write-only over the wire: GET

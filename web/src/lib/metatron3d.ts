@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Real-3D renderer for the star-tetrahedron ("Metatron") solid: two regular
 // tetrahedra interlocked at 180° (a stella octangula), drawn fully solid

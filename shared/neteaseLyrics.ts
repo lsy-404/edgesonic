@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 /** Convert NetEase's JSON-per-line lyric payload to ordinary timestamped LRC. */
 export interface NetEaseLyricLine {

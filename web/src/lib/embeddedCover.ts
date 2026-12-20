@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Client-side embedded-cover extraction. When getCoverArt 404s (the server
 // only resolves embedded art, and only from a bounded head slice), the player

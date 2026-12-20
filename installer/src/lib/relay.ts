@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // Every Cloudflare API call this app makes goes through this Worker's own
 // /cf and /r2 routes (see worker/index.ts, CONTRACT.md) — api.cloudflare.com

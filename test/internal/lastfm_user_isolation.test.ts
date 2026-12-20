@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-NC
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
 // 260: lastfmFetchUser (per-user recentTracks/lovedTracks/userInfo/topTracks)
 // must be fully isolated from the system-level lastfm_api_key. Before 260 it
