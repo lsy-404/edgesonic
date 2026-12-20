@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 export const SSO_CALLBACK_PATH = "/edgesonic/auth/sso/callback";
 export const SSO_MODES = ["disabled", "optional", "required"] as const;

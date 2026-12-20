@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 export type R2ScanSource = { type: "r2"; id: string; mode?: string | null; updated_at?: number | null };
 

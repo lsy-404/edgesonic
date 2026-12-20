@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 export type SmartPlaylistSort = "title" | "added" | "lastPlayed" | "playCount" | "rating" | "random";
 
 export interface SmartPlaylistRules {

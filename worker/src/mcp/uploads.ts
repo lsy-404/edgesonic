@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { withMcpPrincipal, type McpPrincipal } from "./context";
 import { operationResponse, McpOperationError, type AppDispatch } from "./operations";
 import { hasPermission } from "../utils/permissions";

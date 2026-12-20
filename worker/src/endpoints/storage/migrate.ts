@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 //
 // One-time migration of legacy R2 audio objects into immutable
 // objects/<object id>.<suffix> keys. Candidates come from D1 rather than an

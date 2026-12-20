@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { computed } from "vue";
 import type { SongArtist } from "../lib/xmlAttrs";
 import type { Track } from "../stores/player";

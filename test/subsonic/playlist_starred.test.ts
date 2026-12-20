@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 // Playlist details carry the caller's song stars like every other listing.
 // Run: pnpm exec tsx test/subsonic/playlist_starred.test.ts
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { createApp } from "vue";
 import { i18n } from "./i18n";
 import "./theme";

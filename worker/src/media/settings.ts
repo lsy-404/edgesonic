@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import type { KtvMediaMode, KtvQueueMode } from "../../../shared/ktv";
 
 export async function ktvSettings(env: Env, username: string): Promise<{ enabled: boolean; mode: KtvQueueMode; mediaMode: KtvMediaMode; allowEmbeddedVideo: boolean; canUseContainer: boolean }> {

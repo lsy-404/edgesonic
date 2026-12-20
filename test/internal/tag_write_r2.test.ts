@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 // Real Hono route contract tests for R2 tag and LRC writes.
 // Run: pnpm exec tsx test/internal/tag_write_r2.test.ts
 import { DatabaseSync } from "node:sqlite";

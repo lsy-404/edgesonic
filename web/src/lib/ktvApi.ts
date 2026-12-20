@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import type { KtvAction, KtvQueueMode, KtvMediaMode, KtvRoomSnapshot } from "../../../shared/ktv";
 import type { MediaSession } from "./videoApi";
 

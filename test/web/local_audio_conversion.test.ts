@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 // Run: pnpm exec tsx test/web/local_audio_conversion.test.ts
 
 import { decryptQMC1, ready as cryptoReady } from "@clamber_l/crypto/inline";

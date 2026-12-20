@@ -1,6 +1,6 @@
 
 <script setup lang="ts">
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { useI18n } from "vue-i18n";
 import { useUpdateBanner } from "../stores/updateBanner";
 

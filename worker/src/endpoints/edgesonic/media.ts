@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 import { bodyLimit } from "hono/body-limit";
 import { accountStorageAvailable, accountStatus, saveAccount, removeAccount } from "../../media/accounts";

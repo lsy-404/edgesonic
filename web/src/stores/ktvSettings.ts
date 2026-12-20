@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { fetchKtvSettings, saveKtvSettings, type KtvSettings } from "../lib/ktvApi";

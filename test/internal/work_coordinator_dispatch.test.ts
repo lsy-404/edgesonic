@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 //
 // Coordinator dispatch rules. This is the only way work reaches a browser now,
 // so every way it can silently stall is worth a regression test:

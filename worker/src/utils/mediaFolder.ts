@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 import { parseStorageUri } from "../adapters";
 import { encodePath, parseMultistatus, stripTrailingSlash } from "../endpoints/storage/scan";

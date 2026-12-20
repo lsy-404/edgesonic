@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 import { accountRevision } from "./accounts";
 import { MediaLoaderError, requestMedia, type MediaSession } from "./loader";

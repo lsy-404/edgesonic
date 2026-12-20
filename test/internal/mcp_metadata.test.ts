@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { searchMetadata, resolveMetadata } from "../../shared/scrape/local";

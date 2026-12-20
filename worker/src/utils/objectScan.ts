@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 import { notifyStorageScanCoordinator } from "../coordinator/workCoordinator";
 import { wakePool } from "../endpoints/edgesonic/work";

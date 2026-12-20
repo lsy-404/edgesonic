@@ -234,7 +234,7 @@
   },
   "license": {
     "title": "开源许可证",
-    "subtitle": "EdgeSonic 采用 GNU Affero General Public License v3.0 开源。以下是你所选版本对应的许可证全文。",
+    "subtitle": "EdgeSonic 采用 AGPLNC-1.0。以下是你所选版本对应的许可证全文。",
     "viewOnGithub": "在 GitHub 查看 LICENSE"
   },
   "review": {

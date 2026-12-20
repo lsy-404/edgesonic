@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 // Real SQLite-backed tag write and Subsonic read round-trip.
 // Run: pnpm exec tsx test/internal/album_artist_roundtrip.test.ts
 

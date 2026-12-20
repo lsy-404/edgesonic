@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { findDuplicateSongs, loadCatalogSnapshot, type DuplicateSongGroup } from "./libraryDiagnostics";
 
 const dirty = "SET revision = revision + 1, matches = NULL";

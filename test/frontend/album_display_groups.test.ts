@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { foldAlbumDisplayCards, type AlbumDisplayGroupSummary } from "../../web/src/lib/albumDisplayGroups";

@@ -190,7 +190,7 @@ The technical reference lives under [`docs/`](docs/):
 
 ## Licence
 
-[AGPL-3.0-or-later](LICENSE)
+[AGPLNC-1.0](LICENSE)
 
 ## MCP management
 

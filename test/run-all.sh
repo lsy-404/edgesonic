@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 #
 # Runs every suite under test/ and prints one line per file, then a summary.
 # Exits non-zero if any suite fails, so it can gate a release.

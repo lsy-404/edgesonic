@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 //
 // Read-only library diagnostics. One catalog snapshot feeds four reports:
 //  - songs that look like the same recording under different masters,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 //
 // Demo mode helpers. Demo mode is engaged by setting `DEMO_MODE="1"` in the
 // Worker's [vars] or as a secret. It locks down dangerous capabilities and

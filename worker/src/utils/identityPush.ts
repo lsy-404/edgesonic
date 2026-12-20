@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 // Local changes to an account's authorization are reported to the identity
 // service, which applies them (and projects tier and activation into the shared

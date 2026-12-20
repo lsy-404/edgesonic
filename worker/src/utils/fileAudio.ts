@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 
 import { createR2Adapter } from "../adapters/r2";
 import { encodePath } from "../endpoints/storage/scan";

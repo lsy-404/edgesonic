@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { getFeatureString } from "../utils/features";
 import { DEFAULT_SOURCES, searchMetadata as searchDirect, resolveMetadata as resolveDirect, validateSources } from "../../../shared/scrape/local";
 import type { MetadataSearchInput } from "../../../shared/scrape/local";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
 import { advanceLibraryChecks, checkAlbumFamilies, libraryCheckCurrent, startLibraryCheck } from "./libraryCheckIndex";
 import { checkDuplicatePage } from "./duplicateIndex";
 import {
