@@ -124,7 +124,8 @@ async function callbackStage<T>(stage: string, operation: () => Promise<T>): Pro
     const code = error instanceof Error && "code" in error
       ? String((error as { code?: unknown }).code || "unknown")
       : error instanceof Error ? error.name : "unknown";
-    console.error("OIDC callback stage failed", stage, code);
+    const message = error instanceof Error ? error.message.slice(0, 300) : "";
+    console.error("OIDC callback stage failed", stage, code, message);
     throw error;
   }
 }
