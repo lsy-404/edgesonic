@@ -555,8 +555,8 @@
     "hintBatch": "Only ticked fields are written; un-ticked fields stay as they are.",
     "batchHint": "Tick the ☐ on the left to apply that field to every selected track.",
     "coverPlaceholder": "Cover write-back will land in a later task",
-    "lyricsKeywords": "Keywords: <code>{null}</code> clear · <code>{write}</code> write library lyrics back into file · <code>{export}</code> export as same-name .lrc",
-    "coverKeywords": "Cover keywords: <code>{write}</code> write album cover into file · <code>{export}</code> export cover.jpg",
+    "lyricsKeywords": "Keywords: <code>{'{null}'}</code> clear · <code>{'{write}'}</code> write library lyrics back into file · <code>{'{export}'}</code> export as same-name .lrc",
+    "coverKeywords": "Cover keywords: <code>{'{write}'}</code> write album cover into file · <code>{'{export}'}</code> export cover.jpg",
     "cover": {
       "dropHint": "Drop or click to pick a cover (JPEG / PNG, auto-compressed to ≤500KB)",
       "compressing": "Compressing cover…",

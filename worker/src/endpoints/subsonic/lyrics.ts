@@ -15,24 +15,23 @@
 // Resolution order is identical for both endpoints:
 //  1. Look up song_masters.lyrics (filled by writeTags / prior fetch) and
 //    song_masters.lyrics_rich (filled by TTML/KRC/enhanced-LRC sidecar or
-//    NetEase klyric).
+//    NetEase word-level lyrics).
 //  2. If lyrics_rich is empty, try a sibling rich sidecar (.ttml / .krc /
 //    enhanced .lrc) and persist to lyrics_rich.
 //  3. If lyrics is empty, try a sibling .lrc sidecar.
-//  4. If both empty, hit the external fetcher (NetEase, including klyric for
-//    the rich path) and persist on hit.
+//  4. If both empty, hit the external fetcher (NetEase, including word-level
+//    lyrics for the rich path) and persist on hit.
 //  5. Otherwise return the empty shell.
 
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { createQueries } from "../../db/queries";
 import { VISIBLE_SONGS } from "../../db/visibility";
-import { fetchExternalLyric, fetchExternalLyricRich } from "../../utils/lyricfetch";
+import { fetchExternalLyrics } from "../../utils/lyricfetch";
 import { fetchLrcSidecar, fetchSidecarRich } from "../../utils/lrcSidecar";
 import {
   deserializeRich,
   normalizeRichLyrics,
-  parseEnhancedLrcToRich,
   parseLrcToRich,
   serializeRich,
   type RichLyrics,
@@ -98,9 +97,8 @@ async function resolveLyrics(
     // Sidecar lookup must never break getLyrics.
   }
 
-  const fetched = await fetchExternalLyric(artist, title);
-  if (!fetched) return null;
-  const normalized = normalizeLineLyrics(fetched);
+  const normalized = (await fetchExternalLyrics(artist, title))?.lrc;
+  if (!normalized) return null;
 
   // Persist for cache locality. A failure here (e.g. transient D1) is logged
   // but never blocks the response — the caller still gets the freshly fetched
@@ -123,8 +121,8 @@ async function resolveLyrics(
 //  1. song_masters.lyrics_rich (D1) — populated by scan-time TTML/KRC sidecar
 //    import or a prior fetch.
 //  2. Sibling rich sidecar (.ttml / .krc / enhanced .lrc) via fetchSidecarRich.
-//  3. NetEase klyric via fetchExternalLyricRich — the `klyric.klyric` field
-//    parses as enhanced LRC.
+//  3. NetEase word-level lyrics via fetchExternalLyrics, used only when their
+//    text agrees with the line-level lyrics already in the library.
 //  4. Fall back to song_masters.lyrics parsed at line level when only a
 //    plain LRC is available — returned as a single-track RichLyrics so the
 //    v1 caller shape stays identical.
@@ -133,7 +131,7 @@ async function resolveLyrics(
 // payload (v2) or the line-only v1 shape. When `enhanced=false` and
 // `lyrics_rich` is populated, we still return the rich payload — the
 // serializer strips cueLine/agents for v1 responses. The flag only affects
-// whether we attempt extra sidecar / klyric fetches when lyrics_rich is
+// whether we attempt extra sidecar / external fetches when lyrics_rich is
 // empty (v2 callers want word-level data; v1 callers are happy with the
 // line-level LRC already in `lyrics`).
 async function resolveRichLyrics(
@@ -178,22 +176,19 @@ async function resolveRichLyrics(
     // sidecar is available. Do not replace it with an external match.
     if (cached) return cached;
 
-    // 3. NetEase klyric. Only fetched when enhanced is requested — v1
-    //    callers don't need word-level data and this would double the
+    // 3. NetEase word-level lyrics. Only fetched when enhanced is requested —
+    //    v1 callers don't need word-level data and this would double the
     //    external request count.
-    const fetched = await fetchExternalLyricRich(artist, title);
-    if (fetched?.klyric) {
-      const parsed = parseEnhancedLrcToRich(fetched.klyric);
-      if (parsed) {
-        try {
-          await db.prepare(
-            "UPDATE song_masters SET lyrics_rich = ?, updated_at = ? WHERE id = ?",
-          ).bind(serializeRich(parsed), Math.floor(Date.now() / 1000), masterId).run();
-        } catch {
-          // intentionally silent.
-        }
-        return parsed;
+    const rich = (await fetchExternalLyrics(artist, title))?.rich;
+    if (rich && (!existingLrc?.trim() || sameLyrics(normalizeLineLyrics(existingLrc), rich))) {
+      try {
+        await db.prepare(
+          "UPDATE song_masters SET lyrics_rich = ?, updated_at = ? WHERE id = ?",
+        ).bind(serializeRich(rich), Math.floor(Date.now() / 1000), masterId).run();
+      } catch {
+        // intentionally silent.
       }
+      return rich;
     }
   }
 
@@ -204,6 +199,14 @@ async function resolveRichLyrics(
     return parseLrcToRich(normalizeLineLyrics(existingLrc));
   }
   return null;
+}
+
+/** Whether most library lines also occur in the fetched lyrics. */
+function sameLyrics(lrc: string, rich: RichLyrics): boolean {
+  const compact = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  const fetched = compact(rich.tracks[0].line.map((line) => line.value).join(""));
+  const lines = parseLrc(lrc).lines.map((line) => compact(line.value)).filter(Boolean);
+  return lines.filter((line) => fetched.includes(line)).length >= lines.length * 0.6;
 }
 
 function hasWordCues(rich: RichLyrics): boolean {
@@ -267,7 +270,7 @@ const getLyricsHandler = async (c: Context): Promise<Response> => {
     lyrics = await resolveLyrics(env, db, row.id, row.artist_name || artist, row.title || title, row.lyrics);
   } else if (title.trim()) {
     // No match in D1 — still try external, but we have no row to write back to.
-    lyrics = await fetchExternalLyric(artist, title);
+    lyrics = (await fetchExternalLyrics(artist, title))?.lrc ?? null;
   }
 
   const responseArtist = row?.artist_name || artist || "";

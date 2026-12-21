@@ -298,6 +298,13 @@ export function parseEnhancedLrcToRich(lyrics: string): RichLyrics | null {
   };
 }
 
+/** Split `<mm:ss.xxx>`-timed lyrics into ordinary LRC and word-level data. */
+export function splitWordTimedLyrics(lyrics: string): { lrc: string; rich: RichLyrics | null } {
+  const rich = parseAngleTimedLrcToRich(lyrics);
+  if (!rich) return { lrc: lyrics, rich: null };
+  return { lrc: lyrics.split(/\r?\n/).map((line) => line.replace(ANGLE_WORD_TS, "").trimEnd()).join("\n"), rich };
+}
+
 function parseAngleTimedLrcToRich(lyrics: string): RichLyrics | null {
   const richLines: RichLine[] = [];
   const cueLines: RichCueLine[] = [];
@@ -327,6 +334,7 @@ function parseAngleTimedLrcToRich(lyrics: string): RichLyrics | null {
     const content = line.replace(LRC_TS, "").trim();
     const wordTimes = [...content.matchAll(ANGLE_WORD_TS)];
     const text = content.replace(ANGLE_WORD_TS, "").trim();
+    if (!text) continue;
     const lineStart = tsToMs(lineTimes[0]);
     richLines.push({ start: lineStart, value: text });
 
@@ -336,7 +344,7 @@ function parseAngleTimedLrcToRich(lyrics: string): RichLyrics | null {
       for (let index = 0; index < wordTimes.length; index++) {
         const marker = wordTimes[index];
         const next = wordTimes[index + 1];
-        const value = content.slice(marker.index! + marker[0].length, next?.index).trim();
+        const value = content.slice(marker.index! + marker[0].length, next?.index);
         if (!value) continue;
         const start = tsToMs(marker);
         const end = next ? tsToMs(next) : undefined;

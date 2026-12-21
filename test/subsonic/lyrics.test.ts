@@ -192,11 +192,11 @@ function restoreFetch() { globalThis.fetch = originalFetch; }
 
 // Convenient handler factory: behaves like NetEase — search returns one hit
 // with the given id, then lyric returns `lrc`.
-function neteaseHandler(songId: number, lrc: string): (c: FetchCall) => Response {
+function neteaseHandler(songId: number, lrc: string, name = "Hello"): (c: FetchCall) => Response {
   return (call: FetchCall) => {
-    if (call.url.includes("/api/search/get/web")) {
+    if (call.url.includes("/api/search/get")) {
       return new Response(JSON.stringify({
-        result: { songs: [{ id: songId, name: "Hello", artists: [{ name: "Adele" }] }] },
+        result: { songs: [{ id: songId, name, artists: [{ name: "Adele" }] }] },
       }), { headers: { "Content-Type": "application/json" } });
     }
     if (call.url.includes("/api/song/lyric")) {
@@ -277,7 +277,7 @@ async function main() {
   console.log("\ngetLyrics — D1 miss, external NetEase hit writes back:");
   {
     fetchCalls = [];
-    fetchHandler = neteaseHandler(99, "[00:00.00]External lyric\n[00:05.00]line two");
+    fetchHandler = neteaseHandler(99, "[00:00.00]External lyric\n[00:05.00]line two", "Skyfall");
     const sqlite = buildDb();
     const { get } = makeApp(sqlite);
     const r = await get("/rest/getLyrics?artist=Adele&title=Skyfall");
@@ -296,7 +296,7 @@ async function main() {
     fetchCalls = [];
     // search returns no songs at all
     fetchHandler = (call) => {
-      if (call.url.includes("/api/search/get/web")) {
+      if (call.url.includes("/api/search/get")) {
         return new Response(JSON.stringify({ result: { songs: [] } }), {
           headers: { "Content-Type": "application/json" },
         });
@@ -332,7 +332,7 @@ async function main() {
   console.log("\ngetLyricsBySongId — D1 miss → external hit → lyricsList:");
   {
     fetchCalls = [];
-    fetchHandler = neteaseHandler(123, "[00:00.00]Skyline\n[00:04.00]Falls down");
+    fetchHandler = neteaseHandler(123, "[00:00.00]Skyline\n[00:04.00]Falls down", "Skyfall");
     const sqlite = buildDb();
     const { get } = makeApp(sqlite);
     const r = await get("/rest/getLyricsBySongId?id=sg-2");

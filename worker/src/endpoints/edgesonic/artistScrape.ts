@@ -113,7 +113,7 @@ export interface NetEaseArtistSearch {
 }
 
 export async function searchNetEaseArtist(query: string): Promise<NetEaseArtistSearch[]> {
-  const url = "https://music.163.com/api/search/get/web";
+  const url = "https://music.163.com/api/search/get";
   const form = new URLSearchParams({ s: query, type: "100", offset: "0", limit: "20" });
   const resp = await timedFetch(url, {
     method: "POST",

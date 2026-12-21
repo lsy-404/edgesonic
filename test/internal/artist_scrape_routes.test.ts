@@ -53,7 +53,7 @@ async function main() {
   console.log("artistScrape routes resolve at the correct depth:");
   {
     installFetchStub((url) => {
-      if (url.includes("search/get/web")) {
+      if (url.includes("search/get")) {
         return jsonResponse({ result: { artists: [{ id: 1, name: "Adele", picUrl: "https://p" }] } });
       }
       if (url.includes("/api/artist/desc")) {

@@ -77,7 +77,7 @@ async function fetchNetEaseSearch(query: string, signal?: AbortSignal): Promise<
 
 async function fetchNetEaseLyric(songId: string, signal?: AbortSignal): Promise<unknown> {
   if (!/^\d+$/.test(songId)) throw new Error("netease songId must be numeric");
-  const url = `https://music.163.com/api/song/lyric?id=${songId}&lv=1&kv=1&tv=-1`;
+  const url = `https://music.163.com/api/song/lyric/v1?id=${songId}&lv=1&tv=-1&yv=1`;
   return timedJson(url, {
     method: "GET",
     headers: { "Referer": "https://music.163.com/", "User-Agent": UA },

@@ -52,7 +52,7 @@ export async function fetchLyric(fileHash: string, proxyFetch: ProxyFn): Promise
   const content = upstream.data?.content;
   if (!content) return "";
   // Kugou returns base64 LRC; decode in the browser.
-  try { return atob(content); } catch { return content; }
+  try { return new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0))); } catch { return content; }
 }
 
 async function directSearch(query: string): Promise<KugouSearchResp> {

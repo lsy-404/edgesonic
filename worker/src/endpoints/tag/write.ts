@@ -15,13 +15,13 @@ import { createQueries } from "../../db/queries";
 import type { SongInstance } from "../../types/entities";
 
 type Queries = ReturnType<typeof createQueries>;
-import { requiredPrefixLen, rebuildTagPrefix, planWavRewrite } from "../../utils/tagwrite";
+import { planPrefixRewrite, planWavRewrite } from "../../utils/tagwrite";
 import { planMp4Rewrite } from "../../utils/mp4Tagwrite";
 import type { TagWriteCover } from "../../utils/tagwrite";
 import { encodePath } from "../storage/scan";
 import type { SongTags } from "../../utils/tags";
 import { dispatchWorkBatch } from "../edgesonic/work";
-import { deserializeRich, normalizeRichLyrics, richLyricsToLrc } from "../../utils/richLyrics";
+import { deserializeRich, normalizeRichLyrics, richLyricsToLrc, serializeRich, splitWordTimedLyrics } from "../../utils/richLyrics";
 import { parseNetEaseLyrics } from "../../../../shared/neteaseLyrics";
 import { findR2EntryByPath, findR2EntryByUri, registerR2Object } from "../../utils/storageResolver";
 import { createStableObjectId, createStableObjectKey, splitEntryPath } from "../../utils/storageObjects";
@@ -50,8 +50,7 @@ function libraryLyricsForFile(master: { lyrics: string | null; lyrics_rich: stri
   return rich ? richLyricsToLrc(normalizeRichLyrics(rich)) : null;
 }
 
-const HEAD_FETCH = 512 * 1024;
-const MAX_REWRITE_BYTES = 80 * 1024 * 1024; // whole file is buffered for the rewrite
+const MAX_REWRITE_BYTES = 80 * 1024 * 1024; // WebDAV rewrites buffer the whole file
 const MAX_COVER_BYTES = 500 * 1024;
 const BATCH_MAX = 50; // Workers single-request CPU budget bounds batch fan-out.
 
@@ -288,6 +287,12 @@ async function applyTagsToSong(
   const lyricsKeyword = isLyricsKeyword(tags.lyrics) ? tags.lyrics : undefined;
   if (lyricsKeyword) delete tags.lyrics;
   const hasOrdinaryTags = Object.keys(tags).length > 0;
+  let richLyrics: string | null = null;
+  if (tags.lyrics) {
+    const { lrc, rich } = splitWordTimedLyrics(tags.lyrics);
+    tags.lyrics = lrc;
+    richLyrics = rich && serializeRich(rich);
+  }
 
   // lyrics string so buildUSLTFrame / buildVorbisComment emit it. We re-inject
   // it into `tags.lyrics` (a real string, not a keyword) right before the
@@ -453,9 +458,9 @@ async function applyTagsToSong(
          album_artist_id = CASE WHEN ? THEN ? ELSE album_artist_id END,
          title = ?, sort_title = ?,
          track = COALESCE(?, track), disc = COALESCE(?, disc), genre = COALESCE(?, genre),
-         lyrics = COALESCE(?, lyrics), lyrics_rich = CASE WHEN ? THEN NULL ELSE lyrics_rich END, updated_at = ?
+         lyrics = COALESCE(?, lyrics), lyrics_rich = CASE WHEN ? THEN ? ELSE lyrics_rich END, updated_at = ?
        WHERE id = ?`
-    ).bind(albumId, artistId, tags.albumArtist !== undefined, albumArtist?.id ?? null, title, title.toLowerCase(), tags.track ?? null, tags.disc ?? null, genreValue ?? null, tags.lyrics ?? null, tags.lyrics !== undefined && !lyricsKeyword, now, master.id),
+    ).bind(albumId, artistId, tags.albumArtist !== undefined, albumArtist?.id ?? null, title, title.toLowerCase(), tags.track ?? null, tags.disc ?? null, genreValue ?? null, tags.lyrics ?? null, tags.lyrics !== undefined && !lyricsKeyword, richLyrics, now, master.id),
     ...(artistChanged ? songArtistStatements(db, master.id, artistCredits) : []),
     // manual edits win over future scans
     db.prepare("UPDATE song_instances SET tag_scanned = 1 WHERE master_id = ?").bind(master.id),
@@ -597,9 +602,9 @@ function decodeBase64(s: string): Uint8Array | null {
   }
 }
 
-// of headroom for plain-text translations / annotations while keeping a single
-// row well under D1's per-row limit.
-const MAX_LYRICS_BYTES = 50 * 1024;
+// Room for word-timed lyrics while keeping a single row well under D1's
+// per-row limit.
+const MAX_LYRICS_BYTES = 100 * 1024;
 
 function cleanInput(t: SongTags): SongTags {
   const out: SongTags = {};
@@ -634,6 +639,19 @@ function cleanInput(t: SongTags): SongTags {
   return out;
 }
 
+const AUDIO_TYPES: Record<string, string> = {
+  mp3: "audio/mpeg", flac: "audio/flac", wav: "audio/wav", m4a: "audio/mp4", mp4: "audio/mp4",
+};
+
+function planRewrite(
+  suffix: string, size: number, read: (offset: number, length: number) => Promise<Uint8Array>,
+  tags: SongTags, cover?: TagWriteCover,
+) {
+  if (suffix === "wav") return planWavRewrite(size, read, tags, cover);
+  if (suffix === "m4a" || suffix === "mp4") return planMp4Rewrite(size, read, tags, cover);
+  return planPrefixRewrite(size, read, suffix, tags, cover);
+}
+
 async function rewriteInstance(
   env: Env,
   sources: Map<string, SourceRow>,
@@ -643,64 +661,32 @@ async function rewriteInstance(
   tags: SongTags,
   cover?: TagWriteCover,
 ): Promise<FileRewrite> {
-  if (suffix !== "mp3" && suffix !== "flac" && suffix !== "wav" && suffix !== "m4a" && suffix !== "mp4") return { written: false, reason: `format .${suffix} not rewritable` };
+  if (!AUDIO_TYPES[suffix]) return { written: false, reason: `format .${suffix} not rewritable` };
 
   if (uri.startsWith("r2://")) {
     const key = uri.substring(5);
-    if (suffix === "wav" || suffix === "m4a" || suffix === "mp4") {
-      const meta = await env.MUSIC_BUCKET.head(key);
-      if (!meta) return { written: false, reason: "object not found" };
-      const get = async (offset: number, length: number) => {
-        const obj = await env.MUSIC_BUCKET.get(key, { range: { offset, length }, onlyIf: { etagMatches: meta.etag } });
-        if (!obj || !("body" in obj)) throw new Error("object changed during rewrite");
-        return obj;
-      };
-      const planner = suffix === "wav" ? planWavRewrite : planMp4Rewrite;
-      const plan = await planner(meta.size, async (offset, length) => new Uint8Array(await (await get(offset, length)).arrayBuffer()), tags, cover);
-      if (!plan) return { written: false, reason: "unsupported tag layout" };
-      const fixed = new FixedLengthStream(plan.size);
-      const abort = new AbortController();
-      const piping = rewriteStream(plan.parts, async (offset, length) => (await get(offset, length)).body, abort.signal).pipeTo(fixed.writable, { signal: abort.signal });
-      try {
-        await Promise.all([piping, env.MUSIC_BUCKET.put(key, fixed.readable, {
-          onlyIf: { etagMatches: meta.etag }, httpMetadata: meta.httpMetadata, customMetadata: meta.customMetadata,
-        }).then(result => { if (!result) throw new Error("object changed during rewrite"); })]);
-      } catch (error) {
-        abort.abort();
-        void piping.catch(() => {});
-        throw error;
-      }
-      return { written: true, newSize: plan.size };
-    }
-    const headObj = await env.MUSIC_BUCKET.get(key, { range: { offset: 0, length: HEAD_FETCH } });
-    if (!headObj) return { written: false, reason: "object not found" };
     const meta = await env.MUSIC_BUCKET.head(key);
-    const totalSize = meta?.size ?? 0;
-    if (totalSize > MAX_REWRITE_BYTES) return { written: false, reason: "file too large to rewrite" };
-
-    let head = new Uint8Array(await headObj.arrayBuffer());
-    const need = requiredPrefixLen(head, suffix);
-    if (need === null) return { written: false, reason: "unsupported tag layout" };
-    if (need > head.length) {
-      const bigger = await env.MUSIC_BUCKET.get(key, { range: { offset: 0, length: need } });
-      if (!bigger) return { written: false, reason: "object not found" };
-      head = new Uint8Array(await bigger.arrayBuffer());
+    if (!meta) return { written: false, reason: "object not found" };
+    const get = async (offset: number, length: number) => {
+      const obj = await env.MUSIC_BUCKET.get(key, { range: { offset, length }, onlyIf: { etagMatches: meta.etag } });
+      if (!obj || !("body" in obj)) throw new Error("object changed during rewrite");
+      return obj;
+    };
+    const plan = await planRewrite(suffix, meta.size, async (offset, length) => new Uint8Array(await (await get(offset, length)).arrayBuffer()), tags, cover);
+    if (!plan) return { written: false, reason: "unsupported tag layout" };
+    const fixed = new FixedLengthStream(plan.size);
+    const abort = new AbortController();
+    const piping = rewriteStream(plan.parts, async (offset, length) => (await get(offset, length)).body, abort.signal).pipeTo(fixed.writable, { signal: abort.signal });
+    try {
+      await Promise.all([piping, env.MUSIC_BUCKET.put(key, fixed.readable, {
+        onlyIf: { etagMatches: meta.etag }, httpMetadata: meta.httpMetadata || { contentType: contentType || AUDIO_TYPES[suffix] }, customMetadata: meta.customMetadata,
+      }).then(result => { if (!result) throw new Error("object changed during rewrite"); })]);
+    } catch (error) {
+      abort.abort();
+      void piping.catch(() => {});
+      throw error;
     }
-    const rw = rebuildTagPrefix(head, suffix, tags, cover);
-    if (!rw) return { written: false, reason: "unsupported tag layout" };
-
-    const restLen = totalSize - rw.oldPrefixLen;
-    const out = new Uint8Array(rw.newPrefix.length + restLen);
-    out.set(rw.newPrefix, 0);
-    if (restLen > 0) {
-      const rest = await env.MUSIC_BUCKET.get(key, { range: { offset: rw.oldPrefixLen } });
-      if (!rest) return { written: false, reason: "object not found" };
-      out.set(new Uint8Array(await rest.arrayBuffer()), rw.newPrefix.length);
-    }
-    await env.MUSIC_BUCKET.put(key, out, {
-      httpMetadata: meta?.httpMetadata || { contentType: contentType || "application/octet-stream" },
-    });
-    return { written: true, newSize: out.length };
+    return { written: true, newSize: plan.size };
   }
 
   if (uri.startsWith("webdav://")) {
@@ -723,32 +709,17 @@ async function rewriteInstance(
     const whole = new Uint8Array(await resp.arrayBuffer());
     if (whole.length > MAX_REWRITE_BYTES) return { written: false, reason: "file too large to rewrite" };
 
-    if (suffix === "wav" || suffix === "m4a" || suffix === "mp4") {
-      const planner = suffix === "wav" ? planWavRewrite : planMp4Rewrite;
-      const plan = await planner(whole.length, async (offset, length) => whole.slice(offset, offset + length), tags, cover);
-      if (!plan) return { written: false, reason: "unsupported tag layout" };
-      const out = new Uint8Array(plan.size);
-      let offset = 0;
-      for (const part of plan.parts) {
-        const bytes = part instanceof Uint8Array ? part : whole.subarray(part.offset, part.offset + part.length);
-        out.set(bytes, offset); offset += bytes.length;
-      }
-      const put = await fetch(url, { method: "PUT", headers: { Authorization: auth, "Content-Type": contentType || (suffix === "wav" ? "audio/wav" : "audio/mp4") }, body: out });
-      if (!put.ok) return { written: false, reason: `PUT failed: HTTP ${put.status}` };
-      return { written: true, newSize: out.length };
+    const plan = await planRewrite(suffix, whole.length, async (offset, length) => whole.slice(offset, offset + length), tags, cover);
+    if (!plan) return { written: false, reason: "unsupported tag layout" };
+    const out = new Uint8Array(plan.size);
+    let offset = 0;
+    for (const part of plan.parts) {
+      const bytes = part instanceof Uint8Array ? part : whole.subarray(part.offset, part.offset + part.length);
+      out.set(bytes, offset); offset += bytes.length;
     }
-    const need = requiredPrefixLen(whole, suffix);
-    if (need === null || need > whole.length) return { written: false, reason: "unsupported tag layout" };
-    const rw = rebuildTagPrefix(whole, suffix, tags, cover);
-    if (!rw) return { written: false, reason: "unsupported tag layout" };
-
-    const out = new Uint8Array(rw.newPrefix.length + (whole.length - rw.oldPrefixLen));
-    out.set(rw.newPrefix, 0);
-    out.set(whole.subarray(rw.oldPrefixLen), rw.newPrefix.length);
-
     const put = await fetch(url, {
       method: "PUT",
-      headers: { Authorization: auth, "Content-Type": contentType || "application/octet-stream" },
+      headers: { Authorization: auth, "Content-Type": contentType || AUDIO_TYPES[suffix] },
       body: out,
     });
     if (!put.ok) return { written: false, reason: `PUT failed: HTTP ${put.status}` };

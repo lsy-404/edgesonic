@@ -256,7 +256,7 @@ async function main() {
   {
     fetchCalls = [];
     fetchHandler = (call) => {
-      if (call.url.includes("search/get/web")) {
+      if (call.url.includes("search/get")) {
         return jsonResponse({ result: { artists: [{ id: 1, name: "Adele", picUrl: "https://netease/adele.png" }] } });
       }
       if (call.url.includes("/api/artist/desc")) {
@@ -277,7 +277,7 @@ async function main() {
   {
     fetchCalls = [];
     fetchHandler = (call) => {
-      if (call.url.includes("search/get/web")) {
+      if (call.url.includes("search/get")) {
         return jsonResponse({ result: { artists: [{ id: 1, name: "Adele", picUrl: "https://netease/adele.png" }] } });
       }
       if (call.url.includes("/api/artist/desc")) {
@@ -311,14 +311,14 @@ async function main() {
     const r = await get("/rest/getArtistInfo?id=ar-adele");
     const text = await r.text();
     assert(/<biography>Bio via lastfm \(ranked first\)\.<\/biography>/.test(text), "biography came from lastfm (ranked first)");
-    assert(!fetchCalls.some((c) => c.url.includes("search/get/web")), "netease never consulted — lastfm already won");
+    assert(!fetchCalls.some((c) => c.url.includes("search/get")), "netease never consulted — lastfm already won");
   }
 
   console.log("\ngetArtistInfo: similarArtist queried whenever lastfm is enabled, independent of who filled bio/cover (260):");
   {
     fetchCalls = [];
     fetchHandler = (call) => {
-      if (call.url.includes("search/get/web")) {
+      if (call.url.includes("search/get")) {
         return jsonResponse({ result: { artists: [{ id: 1, name: "Adele", picUrl: "https://netease/adele.png" }] } });
       }
       if (call.url.includes("/api/artist/desc")) return jsonResponse({ briefDesc: "netease bio." });

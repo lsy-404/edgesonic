@@ -18,8 +18,8 @@ export interface TagWriteCover {
   data: Uint8Array;
 }
 
-/** Total byte length of the metadata prefix, or null if format unsupported.
- *  Callers must hand `rebuildTagPrefix` a head slice of at least this length. */
+/** Byte length needed to cover the metadata prefix, or null if format unsupported.
+ *  A result larger than `head` means: read at least that much and ask again. */
 export function requiredPrefixLen(head: Uint8Array, suffix: string): number | null {
   if (head.length >= 10 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
     let len = 10 + syncsafe(head, 6);
@@ -29,7 +29,7 @@ export function requiredPrefixLen(head: Uint8Array, suffix: string): number | nu
   if (head.length >= 8 && head[0] === 0x66 && head[1] === 0x4c && head[2] === 0x61 && head[3] === 0x43) {
     let pos = 4;
     for (;;) {
-      if (pos + 4 > head.length) return null; // need a bigger slice
+      if (pos + 4 > head.length) return pos + 4;
       const isLast = (head[pos] & 0x80) !== 0;
       const size = (head[pos + 1] << 16) | (head[pos + 2] << 8) | head[pos + 3];
       pos += 4 + size;
@@ -261,7 +261,7 @@ function writeFrameSize(buf: Uint8Array, off: number, size: number, major: numbe
 
 // --- FLAC ---
 
-const REPLACED_COMMENTS = new Set(["TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "TRACKNUMBER", "DISCNUMBER", "DATE", "YEAR", "LYRICS"]);
+const REPLACED_COMMENTS = new Set(["TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "TRACKNUMBER", "DISCNUMBER", "DATE", "YEAR", "LYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS"]);
 
 function rebuildFLAC(buf: Uint8Array, tags: SongTags, cover?: TagWriteCover): PrefixRewrite | null {
   // Walk metadata blocks; keep everything but VORBIS_COMMENT verbatim.
@@ -443,7 +443,7 @@ function commentValueProvided(key: string, tags: SongTags): boolean {
     case "TRACKNUMBER": return !!tags.track;
     case "DISCNUMBER": return !!tags.disc;
     case "DATE": case "YEAR": return !!tags.year;
-    case "LYRICS": return typeof tags.lyrics === "string" && tags.lyrics.length > 0;
+    case "LYRICS": case "SYNCEDLYRICS": case "UNSYNCEDLYRICS": return typeof tags.lyrics === "string" && tags.lyrics.length > 0;
     default: return false;
   }
 }
@@ -464,6 +464,31 @@ function concat(parts: Uint8Array[]): Uint8Array {
   let pos = 0;
   for (const p of parts) { out.set(p, pos); pos += p.length; }
   return out;
+}
+
+const PREFIX_READ = 512 * 1024;
+const MAX_PREFIX = 32 * 1024 * 1024;
+
+export async function planPrefixRewrite(
+  size: number, read: (offset: number, length: number) => Promise<Uint8Array>,
+  suffix: string, tags: SongTags, cover?: TagWriteCover,
+): Promise<WavRewrite | null> {
+  let head = await read(0, Math.min(size, PREFIX_READ));
+  for (;;) {
+    const need = requiredPrefixLen(head, suffix);
+    if (need === null || need > size || need > MAX_PREFIX) return null;
+    if (need <= head.length) break;
+    const length = Math.min(size, need + PREFIX_READ);
+    const next = await read(0, length);
+    if (next.length !== length) return null;
+    head = next;
+  }
+  const rewrite = rebuildTagPrefix(head, suffix, tags, cover);
+  if (!rewrite) return null;
+  const rest = size - rewrite.oldPrefixLen;
+  const parts: WavPart[] = [rewrite.newPrefix];
+  if (rest > 0) parts.push({ offset: rewrite.oldPrefixLen, length: rest });
+  return { parts, size: rewrite.newPrefix.length + rest };
 }
 
 export type WavPart = Uint8Array | { offset: number; length: number };

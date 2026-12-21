@@ -4,6 +4,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { tagEditRoutes } from "../../worker/src/endpoints/tag/write";
+import { installFixedLengthStream } from "../helpers/fixedLengthStream";
+
+installFixedLengthStream();
 
 let failures = 0;
 function assert(value: unknown, message: string) {
@@ -54,14 +57,16 @@ function buildDb() {
 function bucket(options: { failPut?: boolean } = {}) {
   const objects = new Map<string, Uint8Array>([["objects/obj_song.mp3", new Uint8Array([0x41, 0x55, 0x44, 0x49])]]);
   return {
-    async get(key: string) {
+    async get(key: string, options?: { range?: { offset: number; length: number } }) {
       const value = objects.get(key);
-      return value ? { arrayBuffer: async () => value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) } : null;
+      const range = options?.range;
+      return value ? new Response(range ? value.slice(range.offset, range.offset + range.length) : value) : null;
     },
     async head(key: string) { const value = objects.get(key); return value ? { size: value.length, httpMetadata: { contentType: "audio/mpeg" } } : null; },
-    async put(key: string, value: Uint8Array, _opts?: unknown) {
+    async put(key: string, value: Uint8Array | ReadableStream, _opts?: unknown) {
       if (options.failPut) throw new Error("R2 put failed");
-      objects.set(key, new Uint8Array(value));
+      objects.set(key, new Uint8Array(await new Response(value).arrayBuffer()));
+      return {};
     },
     objects,
   };

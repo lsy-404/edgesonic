@@ -78,8 +78,52 @@ export function parseNetEaseLyrics(payload: unknown): string {
   if (typeof payload !== "string" || !payload.trim()) return typeof payload === "string" ? payload : "";
   const parsed = parsePayloadLines(payload);
   if (parsed.length === 0) return payload;
-  parsed.sort((a, b) => a.time - b.time || a.index - b.index);
-  return parsed.map(({ time, text }) => `[${formatLrcTime(time)}]${text}`).join("\n");
+  return joinTimedLines([
+    ...parsed.map(({ time, text, index }) => ({ time, index, text: `[${formatLrcTime(time)}]${text}` })),
+    ...lrcLines(payload),
+  ]);
+}
+
+/** Convert NetEase `yrc` lyrics to LRC with a `<mm:ss.xxx>` stamp before each word. */
+export function parseNetEaseWordLyrics(payload: unknown): string {
+  if (typeof payload !== "string") return "";
+  let hasWords = false;
+  const lines = payload.split(/\r?\n/).flatMap((raw, index) => {
+    const credit = parseNetEaseLyricLine(raw);
+    if (credit) return [{ time: credit.time, index, text: `[${formatLrcTime(credit.time)}]${credit.text}` }];
+    const line = /^\[(\d+),\d+\](.*)$/.exec(raw.trim());
+    if (!line) return [];
+    const words = [...line[2].matchAll(/\((\d+),(\d+),-?\d+\)(.*?)(?=\(\d+,\d+,-?\d+\)|$)/g)]
+      .map((word) => ({ start: Number(word[1]), end: Number(word[1]) + Number(word[2]), text: word[3] }))
+      .filter((word) => word.text);
+    if (!words.some((word) => word.text.trim())) return [];
+    hasWords = true;
+    const time = Number(line[1]);
+    const body = words.map((word, i) => {
+      const next = words[i + 1];
+      const end = next && next.start <= word.end ? "" : `<${formatLrcTime(word.end)}>`;
+      return `<${formatLrcTime(word.start)}>${word.text}${end}`;
+    }).join("");
+    return [{ time, index, text: `[${formatLrcTime(time)}]${body}` }];
+  });
+  return hasWords ? joinTimedLines(lines) : "";
+}
+
+interface TimedLine { time: number; index: number; text: string }
+
+function joinTimedLines(lines: TimedLine[]): string {
+  return lines.sort((a, b) => a.time - b.time || a.index - b.index).map((line) => line.text).join("\n");
+}
+
+/** NetEase mixes JSON credit lines with ordinary LRC lines in one payload. */
+function lrcLines(payload: string): TimedLine[] {
+  return payload.split(/\r?\n/).flatMap((raw, index) => {
+    const text = raw.trim();
+    const stamp = /^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/.exec(text);
+    if (!stamp) return [];
+    const time = Number(stamp[1]) * 60000 + Number(stamp[2]) * 1000 + Number((stamp[3] ?? "").padEnd(3, "0"));
+    return [{ time, index, text }];
+  });
 }
 
 function formatLrcTime(milliseconds: number): string {

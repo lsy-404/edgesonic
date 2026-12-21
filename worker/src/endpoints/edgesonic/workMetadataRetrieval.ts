@@ -7,6 +7,7 @@ import { artistInsertStatements, parseAlbumArtistCredit, parseArtistCredits, son
 import { md5 } from "../../utils/md5";
 import { normalizeMetadataIdentity, isKnownMetadataIdentity, isCredibleMetadataMatch, isSelectableMetadataMatch } from "../../../../shared/metadataRetrievalMatch";
 import { notifyCoordinator } from "../../coordinator/workCoordinator";
+import { serializeRich, splitWordTimedLyrics } from "../../utils/richLyrics";
 import type { User } from "../../types/entities";
 
 export const metadataRetrievalRoutes = new Hono<{
@@ -684,6 +685,7 @@ export async function applyCompletedRetrieval(
         const albumArtistMissing = metadataMissing(current.album_artist_name, "albumArtist") && (current.compilation !== 0 || typeof match.albumArtist === "string");
         const yearMissing = metadataMissing(current.year, "year") && Number.isInteger(match.year) && Number(match.year) > 0;
         const lyricsMissing = metadataMissing(current.lyrics, "lyrics") && typeof match.lyrics === "string" && !!match.lyrics.trim();
+        const retrievedLyrics = lyricsMissing ? splitWordTimedLyrics((match.lyrics as string).trim()) : null;
         const now = Math.floor(Date.now() / 1000);
         const artistCredits = artistMissing ? parseArtistCredits(match.artist as string) : [];
         const primaryArtist = artistCredits[0];
@@ -712,7 +714,7 @@ export async function applyCompletedRetrieval(
         completedReceipt = catalogReceipt;
         statements.push(env.DB.prepare(
           `UPDATE song_masters SET title = ?, sort_title = ?, artist_id = ?, album_artist_id = ?, album_id = ?,
-             lyrics = ?, updated_at = ? WHERE id = ? AND album_id = ? AND title = ? AND lyrics IS ?
+             lyrics = ?, lyrics_rich = COALESCE(?, lyrics_rich), updated_at = ? WHERE id = ? AND album_id = ? AND title = ? AND lyrics IS ?
              AND artist_id = ? AND album_artist_id IS ? AND updated_at = ?
              AND EXISTS (SELECT 1 FROM work_queue WHERE id = ? AND status = 'completed' AND error_message = ?)
              AND EXISTS (SELECT 1 FROM artists WHERE id = song_masters.artist_id AND name = ?)
@@ -728,7 +730,8 @@ export async function applyCompletedRetrieval(
         ).bind(
           title, titleMissing ? title.toLowerCase() : current.sort_title, primaryArtist?.id ?? current.artist_id,
           albumArtistCredit?.id ?? current.album_artist_id, albumId,
-          lyricsMissing ? (match.lyrics as string).trim() : current.lyrics,
+          retrievedLyrics ? retrievedLyrics.lrc : current.lyrics,
+          retrievedLyrics?.rich ? serializeRich(retrievedLyrics.rich) : null,
           now, current.id, current.album_id, current.title, current.lyrics, current.artist_id,
           current.album_artist_id, snapshot.masterUpdatedAt, taskId, applying, current.artist_name, current.album_artist_name, current.song_cover_r2_key || "",
           current.album_id, current.album_name, current.year,
