@@ -163,7 +163,7 @@ export function isAudioSuffix(suffix: string): boolean {
 // allow_all_file_types — they are part of a music folder, not arbitrary
 // payloads — but they never get a song_instances row.
 export const COMPANION_SUFFIXES = new Set([
-  "lrc", "ttml", "krc", "elrc", "txt",
+  "lrc", "ttml", "krc", "elrc", "klrc", "txt",
   "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp",
   "cue", "pdf",
 ]);

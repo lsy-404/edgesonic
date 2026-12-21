@@ -97,6 +97,26 @@ export function richLyricsToLrc(rich: RichLyrics): string | null {
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
+/** Serialize the main rich track with a `<mm:ss.xxx>` stamp before each word. */
+export function richLyricsToWordLrc(rich: RichLyrics): string | null {
+  const track = rich.tracks.find((entry) => entry.kind === "main") ?? rich.tracks[0];
+  if (!track?.cueLine.some((line) => line.cue.length > 0)) return null;
+  const cueLines = new Map(track.cueLine.map((line) => [line.index, line]));
+  const lines = track.line.flatMap((entry, index) => {
+    const cues = cueLines.get(index)?.cue ?? [];
+    const start = entry.start ?? cues[0]?.start;
+    if (start === undefined || !entry.value.trim()) return [];
+    const words = cues.map((cue, i) => {
+      const next = cues[i + 1];
+      const end = cue.end !== undefined && (!next || next.start > cue.end) ? `<${formatRichLrcTime(cue.end)}>` : "";
+      return `<${formatRichLrcTime(cue.start)}>${cue.value}${end}`;
+    });
+    return [`[${formatRichLrcTime(start)}]${words.length ? words.join("") : entry.value}`];
+  });
+  if (track.offset) lines.unshift(`[offset:${track.offset}]`);
+  return lines.join("\n");
+}
+
 function formatRichLrcTime(milliseconds: number): string {
   const rounded = Math.round(milliseconds);
   const minutes = Math.floor(rounded / 60000);
@@ -707,7 +727,7 @@ export async function parseSidecarToRich(
       return null;
     }
   }
-  if (ext === "krc" || ext === "elrc") {
+  if (ext === "krc" || ext === "elrc" || ext === "klrc") {
     const binary = await parseKrcToRich(bytes);
     if (binary) return binary;
     try {

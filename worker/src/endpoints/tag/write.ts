@@ -21,7 +21,7 @@ import type { TagWriteCover } from "../../utils/tagwrite";
 import { encodePath } from "../storage/scan";
 import type { SongTags } from "../../utils/tags";
 import { dispatchWorkBatch } from "../edgesonic/work";
-import { deserializeRich, normalizeRichLyrics, richLyricsToLrc, serializeRich, splitWordTimedLyrics } from "../../utils/richLyrics";
+import { deserializeRich, normalizeRichLyrics, richLyricsToLrc, richLyricsToWordLrc, serializeRich, splitWordTimedLyrics } from "../../utils/richLyrics";
 import { parseNetEaseLyrics } from "../../../../shared/neteaseLyrics";
 import { findR2EntryByPath, findR2EntryByUri, registerR2Object } from "../../utils/storageResolver";
 import { createStableObjectId, createStableObjectKey, splitEntryPath } from "../../utils/storageObjects";
@@ -48,6 +48,14 @@ function libraryLyricsForFile(master: { lyrics: string | null; lyrics_rich: stri
   if (master.lyrics?.trim()) return parseNetEaseLyrics(master.lyrics);
   const rich = deserializeRich(master.lyrics_rich);
   return rich ? richLyricsToLrc(normalizeRichLyrics(rich)) : null;
+}
+
+/** Sidecars to export: line-level `.lrc`, plus word-level `.klrc` when the library has it. */
+function lyricSidecars(master: { lyrics: string | null; lyrics_rich: string | null }): Array<[ext: "lrc" | "klrc", text: string]> {
+  const lrc = libraryLyricsForFile(master);
+  const rich = deserializeRich(master.lyrics_rich);
+  const words = rich && richLyricsToWordLrc(normalizeRichLyrics(rich));
+  return [...(lrc ? [["lrc", lrc] as ["lrc", string]] : []), ...(words ? [["klrc", words] as ["klrc", string]] : [])];
 }
 
 const MAX_REWRITE_BYTES = 80 * 1024 * 1024; // WebDAV rewrites buffer the whole file
@@ -310,11 +318,13 @@ async function applyTagsToSong(
   const sidecarFiles: FileResult[] = [];
   if (lyricsKeyword === KW_EXPORT || coverKeyword === KW_EXPORT) {
     const instances = await queries.getSongInstances(master.id);
+    const lyricFiles = lyricsKeyword === KW_EXPORT ? lyricSidecars(master) : [];
     for (const inst of instances) {
-      if (lyricsKeyword === KW_EXPORT && libraryLyrics) {
-        const result = await exportLrcSidecar(env, sources, inst.storage_uri, libraryLyrics).catch((e): SidecarResult => ({ written: false, reason: e instanceof Error ? e.message : String(e) }));
+      for (const [ext, text] of lyricFiles) {
+        const result = await exportLyricSidecar(env, sources, inst.storage_uri, ext, text).catch((e): SidecarResult => ({ written: false, reason: e instanceof Error ? e.message : String(e) }));
         sidecarFiles.push({ instanceId: inst.id, uri: inst.storage_uri, written: result.written, reason: result.reason, sidecar: result.path });
-      } else if (lyricsKeyword === KW_EXPORT) {
+      }
+      if (lyricsKeyword === KW_EXPORT && !lyricFiles.length) {
         sidecarFiles.push({ instanceId: inst.id, uri: inst.storage_uri, written: false, reason: "no lyrics in library" });
       }
       if (coverKeyword === KW_EXPORT) {
@@ -773,16 +783,17 @@ function deriveSidecarPath(storageUri: string, newExt: string): string | null {
   return storageUri.substring(0, lastSlash + 1) + base + "." + newExt;
 }
 
-/** Write D1 lyrics to `<songDir>/<songBase>.lrc` next to the instance. */
-async function exportLrcSidecar(
+/** Write lyrics to `<songDir>/<songBase>.<ext>` next to the instance. */
+async function exportLyricSidecar(
   env: Env,
   sources: Map<string, SourceRow>,
   storageUri: string,
+  ext: "lrc" | "klrc",
   lyrics: string,
 ): Promise<SidecarResult> {
   const data = new TextEncoder().encode(lyrics);
   if (storageUri.startsWith("r2://")) {
-    const target = await resolveR2SidecarTarget(env, storageUri, "lrc");
+    const target = await resolveR2SidecarTarget(env, storageUri, ext);
     if (!target) return { written: false, reason: "audio entry not found" };
     await env.MUSIC_BUCKET.put(target.key, data, {
       httpMetadata: { contentType: "text/plain; charset=utf-8" },
@@ -791,20 +802,20 @@ async function exportLrcSidecar(
       objectId: target.objectId,
       physicalKey: target.key,
       logicalPath: target.path,
-      suffix: "lrc",
+      suffix: ext,
       contentType: "text/plain; charset=utf-8",
       size: data.length,
       companionOf: target.audioEntryId,
     });
     return { written: true, path: `r2://${target.key}` };
   }
-  const lrcUri = deriveSidecarPath(storageUri, "lrc");
-  if (!lrcUri) return { written: false, reason: "invalid source path" };
-  if (lrcUri.startsWith("webdav://")) {
-    const rest = lrcUri.substring(9);
+  const sidecarUri = deriveSidecarPath(storageUri, ext);
+  if (!sidecarUri) return { written: false, reason: "invalid source path" };
+  if (sidecarUri.startsWith("webdav://")) {
+    const rest = sidecarUri.substring(9);
     const slash = rest.indexOf("/");
     const src = sources.get(rest.substring(0, slash));
-    if (!src) return { written: false, path: lrcUri, reason: "source not found or disabled" };
+    if (!src) return { written: false, path: sidecarUri, reason: "source not found or disabled" };
     const root = (src.root_path || "").replace(/^\/+|\/+$/g, "");
     const url = src.base_url.replace(/\/+$/, "") + (root ? `/${root}` : "") + "/" + encodePath(rest.substring(slash + 1));
     const auth = `Basic ${btoa(`${src.username || ""}:${src.password || ""}`)}`;
@@ -813,10 +824,10 @@ async function exportLrcSidecar(
       headers: { Authorization: auth, "Content-Type": "text/plain; charset=utf-8" },
       body: data,
     });
-    if (!response.ok) return { written: false, path: lrcUri, reason: `PUT failed: HTTP ${response.status}` };
-    return { written: true, path: lrcUri };
+    if (!response.ok) return { written: false, path: sidecarUri, reason: `PUT failed: HTTP ${response.status}` };
+    return { written: true, path: sidecarUri };
   }
-  return { written: false, path: lrcUri, reason: "read-only source" };
+  return { written: false, path: sidecarUri, reason: "read-only source" };
 }
 
 /** Write R2 cover bytes to `<songDir>/cover.jpg` next to the instance. */

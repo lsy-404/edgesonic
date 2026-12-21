@@ -9,7 +9,7 @@ import { useAuth } from "../api";
 import { useDetailStore } from "../stores/detail";
 import SongFileLocation from "../components/SongFileLocation.vue";
 import SongArtistLinks from "../components/SongArtistLinks.vue";
-import { getTrackLyrics } from "../lib/trackPrefetch";
+import { getTrackLyrics, lyricsRevision } from "../lib/trackPrefetch";
 import { fillProgress, resolveCueEnds } from "../lib/lyricProgress";
 
 const player = usePlayerStore();
@@ -268,7 +268,7 @@ function resetLyricsScroll() {
   lyricsViewerRef.value?.scrollTo({ top: 0, behavior: "auto" });
 }
 
-watch(() => [props.media ? undefined : player.current?.id, props.media ? undefined : player.current?.libraryId] as const, async ([id, libraryId]) => {
+watch(() => [props.media ? undefined : player.current?.id, props.media ? undefined : player.current?.libraryId, lyricsRevision.value] as const, async ([id, libraryId]) => {
   lyricsController?.abort();
   const controller = new AbortController();
   lyricsController = controller;

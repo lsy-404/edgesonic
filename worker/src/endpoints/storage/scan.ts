@@ -574,7 +574,7 @@ export async function asyncScanSource(
       for (const ins of newInserts) {
         try {
           const names = byFolder.get(ins.path.slice(0, ins.path.lastIndexOf("/") + 1));
-          if (names?.some(name => /\.(lrc|ttml|elrc|krc)$/i.test(name))) {
+          if (names?.some(name => /\.(lrc|ttml|elrc|klrc|krc)$/i.test(name))) {
             await importLrcOnScan(db, env, ins.uri, ins.masterId, names);
           }
         } catch (e) {

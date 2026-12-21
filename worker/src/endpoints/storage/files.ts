@@ -815,6 +815,7 @@ function normalizeUploadContentType(contentType: string | null | undefined, suff
     case "lrc":
     case "krc":
     case "elrc":
+    case "klrc":
     case "txt": return "text/plain; charset=utf-8";
     case "ttml": return "application/ttml+xml";
     case "cue": return "application/x-cue";

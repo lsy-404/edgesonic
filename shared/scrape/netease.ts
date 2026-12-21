@@ -76,7 +76,7 @@ async function directSearch(query: string): Promise<NetEaseSearchResp> {
 }
 
 async function directLyric(songId: string): Promise<NetEaseLyricResp> {
-  const url = `${DIRECT_LYRIC}?id=${encodeURIComponent(songId)}&lv=1&tv=-1&yv=1`;
+  const url = `${DIRECT_LYRIC}?id=${encodeURIComponent(songId)}&lv=0&tv=-1&yv=0`;
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();

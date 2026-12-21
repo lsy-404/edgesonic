@@ -3,6 +3,7 @@
 import { ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { i18n } from "./i18n";
+import { forgetTrackLyrics } from "./lib/trackPrefetch";
 import { showError } from "./stores/toast";
 import { parseActivation, DEFAULT_ACTIVATION, type ActivationInfo } from "./lib/activation";
 import { fetchTextWithTimeout, READ_REQUEST_TIMEOUT_MS, WRITE_REQUEST_TIMEOUT_MS } from "./lib/requestLifecycle";
@@ -842,7 +843,9 @@ export function useAuth() {
   ): Promise<WriteTagsResult> {
     const body: Record<string, unknown> = { id, tags };
     if (cover) { body.coverData = cover.data; body.coverMime = cover.mime; }
-    return JSON.parse(await tagPost("write", body));
+    const result = JSON.parse(await tagPost("write", body)) as WriteTagsResult;
+    if (result.ok && "lyrics" in tags) forgetTrackLyrics();
+    return result;
   }
 
   interface BatchWriteResult { ok: boolean; error?: string; succeeded?: number; failed?: number; results?: Array<{ id: string; ok: boolean; error?: string; masterId?: string; files?: Array<{ instanceId: string; uri: string; written: boolean; reason?: string; sidecar?: string }> }>; }
@@ -853,7 +856,9 @@ export function useAuth() {
   ): Promise<BatchWriteResult> {
     const body: Record<string, unknown> = { ids, patch };
     if (cover) { body.coverData = cover.data; body.coverMime = cover.mime; }
-    return JSON.parse(await tagPost("batchWrite", body));
+    const result = JSON.parse(await tagPost("batchWrite", body)) as BatchWriteResult;
+    if (result.ok && "lyrics" in patch) forgetTrackLyrics();
+    return result;
   }
 
   interface RescanResult { ok: boolean; error?: string; dispatched?: number; skipped?: number; }

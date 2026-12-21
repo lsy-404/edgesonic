@@ -556,7 +556,7 @@
     "hintBatch": "仅勾选的字段会被写入所选歌曲，未勾选字段保持原值。",
     "batchHint": "勾选左侧 ☐ 后该字段会应用到所有选中歌曲。",
     "coverPlaceholder": "封面写回将在后续版本支持",
-    "lyricsKeywords": "关键词：<code>{'{null}'}</code> 清空 · <code>{'{write}'}</code> 把库内歌词写回文件 · <code>{'{export}'}</code> 导出为同名 .lrc",
+    "lyricsKeywords": "关键词：<code>{'{null}'}</code> 清空 · <code>{'{write}'}</code> 把库内歌词写回文件 · <code>{'{export}'}</code> 导出为同名 .lrc，有逐字歌词时一并导出 .klrc",
     "coverKeywords": "封面关键词：<code>{'{write}'}</code> 把专辑封面写回文件 · <code>{'{export}'}</code> 导出 cover.jpg",
     "cover": {
       "dropHint": "拖拽或点击选择封面（JPEG / PNG，自动压缩到 500KB 以内）",

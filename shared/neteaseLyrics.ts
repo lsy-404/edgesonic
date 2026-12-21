@@ -24,7 +24,7 @@ export function parseNetEaseLyricLine(payload: unknown): NetEaseLyricLine | null
   }
 
   const rawTime = value.t ?? value.time ?? value.startTime ?? value.start;
-  const time = typeof rawTime === "number" ? rawTime : typeof rawTime === "string" ? Number(rawTime) : NaN;
+  const time = rawTime === undefined && Array.isArray(value.c) ? 0 : typeof rawTime === "number" ? rawTime : typeof rawTime === "string" ? Number(rawTime) : NaN;
   if (!Number.isFinite(time) || time < 0) return null;
 
   const text = Array.isArray(value.c)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 
+import { ref } from "vue";
 import { runLowPriority } from "./requestBudget";
 
 export interface PrefetchTrack {
@@ -36,6 +37,7 @@ interface CacheEntry<T> {
 const MAX_CACHE_ENTRIES = 32;
 const TTL_METADATA_MS = 5 * 60 * 1000; // 5 分钟
 const TTL_LYRICS_MS = 10 * 60 * 1000; // 10 分钟
+const TTL_NO_LYRICS_MS = 30 * 1000;
 const TTL_COVER_MS = 60 * 60 * 1000; // 1 小时
 
 const metadataCache = new Map<string, CacheEntry<Promise<string>>>();
@@ -83,6 +85,14 @@ if (typeof globalThis !== "undefined") {
     // 存储清理定时器以备后续需要
     (globalThis as any).__trackPrefetchCleanupInterval = cleanupInterval;
   }
+}
+
+/** Bumped when stored lyrics change, so open views load them again. */
+export const lyricsRevision = ref(0);
+
+export function forgetTrackLyrics(): void {
+  lyricsCache.clear();
+  lyricsRevision.value++;
 }
 
 function extractXmlInner(xml: string, tag: string): string {
@@ -172,7 +182,7 @@ export function getTrackLyrics(track: PrefetchTrack, auth: Pick<TrackPrefetchAut
     return awaitWithSignal(entry.data, signal);
   }
   cacheStats.lyricsMisses++;
-  return awaitWithSignal(remember(lyricsCache, key, async () => {
+  const loaded: Promise<TrackLyricsPayload> = remember(lyricsCache, key, async () => {
     // Prefer the enhanced endpoint so karaoke rendering has cue data
     // when the server has it. We request once; the response carries both
     // the v2 cueLine shape and the v1 line array. On failure / empty
@@ -200,8 +210,12 @@ export function getTrackLyrics(track: PrefetchTrack, auth: Pick<TrackPrefetchAut
 
     const fallback = await auth.authFetch("getLyrics", { artist: track.artist, title: track.title }, signal);
     const lrc = extractXmlInner(fallback, "lyrics");
-    return lrc ? { lrc } : {};
-  }, TTL_LYRICS_MS, signal), signal);
+    if (lrc) return { lrc };
+    const cached = lyricsCache.get(key);
+    if (cached?.data === loaded) cached.ttl = Date.now() - cached.timestamp + TTL_NO_LYRICS_MS;
+    return {};
+  }, TTL_LYRICS_MS, signal);
+  return awaitWithSignal(loaded, signal);
 }
 
 const COVER_TIMEOUT_MS = 15 * 1000;

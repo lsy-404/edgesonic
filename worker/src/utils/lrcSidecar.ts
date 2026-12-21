@@ -6,7 +6,7 @@ import { mediaFolder } from "./mediaFolder";
 import { parseSidecarToRich, serializeRich, type RichLyrics } from "./richLyrics";
 
 const LRC_MAX_BYTES = 100 * 1024;
-const SIDECAR_EXTS = [".ttml", ".krc", ".elrc", ".lrc"];
+const SIDECAR_EXTS = [".ttml", ".krc", ".klrc", ".elrc", ".lrc"];
 
 async function readSidecars(
   env: Env,
