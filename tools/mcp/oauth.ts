@@ -15,15 +15,15 @@ export class LocalOAuthProvider implements OAuthClientProvider {
   private listener?: Server;
   private callback?: Promise<string>;
   private redirect = '';
-  private constructor(private readonly file: string, private readonly origin: string) {}
+  private constructor(private readonly file: string, private readonly origin: string, private readonly claude: boolean) {}
 
-  static async create(origin: string, directory = path.join(process.env.LOCALAPPDATA || (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')), 'EdgeSonic', 'mcp')) {
-    const provider = new LocalOAuthProvider(path.join(directory, `${createHash('sha256').update(new URL(origin).origin).digest('hex')}.json`), new URL(origin).origin);
+  static async create(origin: string, directory = path.join(process.env.LOCALAPPDATA || (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')), 'EdgeSonic', 'mcp'), claude = false) {
+    const provider = new LocalOAuthProvider(path.join(directory, `${createHash('sha256').update(new URL(origin).origin).digest('hex')}${claude ? '.claude' : ''}.json`), new URL(origin).origin, claude);
     try { provider.stored = JSON.parse(await readFile(provider.file, 'utf8')); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
     return provider;
   }
   get redirectUrl() { return this.redirect; }
-  get clientMetadata() { return { client_name: 'EdgeSonic local bridge', redirect_uris: [this.redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' as const, scope: 'mcp:read mcp:upload mcp:write mcp:delete mcp:admin' }; }
+  get clientMetadata() { return { client_name: this.claude ? 'Claude via EdgeSonic local bridge' : 'EdgeSonic local bridge', redirect_uris: [this.redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' as const, scope: 'mcp:read mcp:upload mcp:write mcp:delete mcp:admin' }; }
   state() { return this.nonce; }
   clientInformation() { return this.stored.client; }
   tokens() { return this.stored.tokens; }

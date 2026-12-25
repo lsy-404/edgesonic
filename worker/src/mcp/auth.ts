@@ -7,6 +7,7 @@ import { resolveSsoPolicy } from "../utils/ssoPolicy";
 import { isDemoMode } from "../utils/demoMode";
 import { withMcpPrincipal, type McpPrincipal } from "./context";
 import { getFeature } from "../utils/features";
+import { acknowledgement, acknowledgementError, requiresAcknowledgement } from "./acknowledgement";
 import { OAuthStore } from "./oauthStore";
 
 export { withMcpPrincipal } from "./context";
@@ -72,12 +73,15 @@ const scopeLabels: Record<string, string> = {
 
 function consentPage(details: ConsentDescription, handle: string): string {
   const scopes = [...new Set(["mcp:read", ...details.scope])].filter(s => (MCP_SCOPES as readonly string[]).includes(s));
-  return `<!doctype html><meta charset="utf-8"><title>Authorize MCP</title><h1>Allow ${escape(details.clientName)}?</h1>
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize MCP</title>
+<form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
+<div id="summary"><h1>Allow ${escape(details.clientName)}?</h1>
 <p>${details.clientDomain ? `Published by ${escape(details.clientDomain)}.` : "This application's name is not verified."} Access will be sent to ${escape(details.redirectHost)}.</p>
 ${details.redirectIsLoopback ? "<p>This grants access to an application on your computer. Continue only if you started this request.</p>" : ""}
-<form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
 ${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" || s === "mcp:admin" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
-<button name="decision" value="approve">Allow</button><button name="decision" value="deny">Deny</button></form>`;
+</div>
+${requiresAcknowledgement(details) ? acknowledgement : '<button name="decision" value="approve">Allow</button>'}
+<button name="decision" value="deny" formnovalidate>Deny</button></form>`;
 }
 
 export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispatcher {
@@ -138,6 +142,10 @@ export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispa
           const principal = await livePrincipal(e, req.url, identity, selected);
           if (!principal) return new Response("Access denied", { status: 403 });
           const approved = await oauth.approveConsent(req, handle, { scope: principal.scopes });
+          if (requiresAcknowledgement(await oauth.describeConsent(approved.request))) {
+            const error = acknowledgementError(form);
+            if (error) return new Response(error, { status: 400, headers: approved.headers });
+          }
           const result = await oauth.completeAuthorization({ request: approved.request, userId: encodeURIComponent(identity.username), metadata: {}, scope: principal.scopes, props: identity });
           approved.headers.set("Location", result.redirectTo);
           return new Response(null, { status: 302, headers: approved.headers });

@@ -10,6 +10,7 @@ import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { LocalOAuthProvider } from './oauth.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { isClaudeClient } from '../../shared/mcpClient.js';
 import { searchMetadata, resolveMetadata } from '../../shared/scrape/local.js';
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
@@ -111,13 +112,15 @@ export async function start() {
   let remote: Client | undefined;
   let base: URL | undefined;
   let remoteTransport: StreamableHTTPClientTransport | undefined;
-  if (url) {
+  let connection: Promise<void> | undefined;
+  async function connectRemote() {
+    if (!url) return;
     base = new URL(url);
     if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid EDGESONIC_URL');
     if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('EDGESONIC_URL must use HTTPS except on localhost');
     const endpoint = new URL('/mcp', base);
     remote = new Client({ name: 'edgesonic-local', version: '1.0.0' });
-    auth = await LocalOAuthProvider.create(base.origin);
+    auth = await LocalOAuthProvider.create(base.origin, undefined, isClaudeClient(server.getClientVersion()?.name ?? ''));
     await auth.prepare();
     const guardedFetch: typeof fetch = (input, init) => {
       const target = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -221,5 +224,17 @@ export async function start() {
       return await authorized(() => remote!.callTool(params, undefined, { timeout: 120_000 }));
     } catch (error) { return { ...text({ error: error instanceof Error ? error.message : String(error) }), isError: true }; }
   });
-  await server.connect(new StdioServerTransport());
+  const transport = new StdioServerTransport();
+  const send = transport.send.bind(transport);
+  transport.send = async message => {
+    // Wait for OAuth before acknowledging initialization, once the SDK knows the client.
+    if ('result' in message && 'serverInfo' in message.result) {
+      try { await (connection ??= connectRemote()); }
+      catch {
+        return send({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: 'Remote EdgeSonic connection failed' } });
+      }
+    }
+    return send(message);
+  };
+  await server.connect(transport);
 }
