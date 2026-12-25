@@ -184,6 +184,9 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+      '@platform-kit/non-anthropic':
+        specifier: https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz
+        version: https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz
       hono:
         specifier: ^4.12.22
         version: 4.13.5
@@ -707,6 +710,10 @@ packages:
     version: 0.3.6
     peerDependencies:
       vue: ^3.5.0
+
+  '@platform-kit/non-anthropic@https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz':
+    resolution: {integrity: sha512-+B9cZL9fsJoqCYcZDEnbpp7mhvmRmUlegNayXRD++9QQJdfFyxi/+oq9oYE2M/oBuRfWjpNatvrB1XXonBcoEw==, tarball: https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz}
+    version: 0.1.0
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -2294,6 +2301,8 @@ snapshots:
   '@platform-kit/fluent@https://github.com/lsy-404/platform-kit/releases/download/fluent-v0.3.6/platform-kit-fluent-0.3.6.tgz(vue@3.5.42(typescript@6.0.3))':
     dependencies:
       vue: 3.5.42(typescript@6.0.3)
+
+  '@platform-kit/non-anthropic@https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz': {}
 
   '@poppinss/colors@4.1.6':
     dependencies:

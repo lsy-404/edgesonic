@@ -7,7 +7,8 @@ import { resolveSsoPolicy } from "../utils/ssoPolicy";
 import { isDemoMode } from "../utils/demoMode";
 import { withMcpPrincipal, type McpPrincipal } from "./context";
 import { getFeature } from "../utils/features";
-import { acknowledgement, acknowledgementError, requiresAcknowledgement } from "./acknowledgement";
+import { acknowledgementError } from "@platform-kit/non-anthropic";
+import { acknowledgement, requiresAcknowledgement } from "./acknowledgement";
 import { OAuthStore } from "./oauthStore";
 
 export { withMcpPrincipal } from "./context";
@@ -72,15 +73,17 @@ const scopeLabels: Record<string, string> = {
 };
 
 function consentPage(details: ConsentDescription, handle: string): string {
+  const gated = requiresAcknowledgement(details);
   const scopes = [...new Set(["mcp:read", ...details.scope])].filter(s => (MCP_SCOPES as readonly string[]).includes(s));
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize MCP</title>
 <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
-<div id="summary"><h1>Allow ${escape(details.clientName)}?</h1>
+<div id="summary"${gated ? " hidden" : ""}><h1 tabindex="-1">Allow ${escape(details.clientName)}?</h1>
 <p>${details.clientDomain ? `Published by ${escape(details.clientDomain)}.` : "This application's name is not verified."} Access will be sent to ${escape(details.redirectHost)}.</p>
 ${details.redirectIsLoopback ? "<p>This grants access to an application on your computer. Continue only if you started this request.</p>" : ""}
 ${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" || s === "mcp:admin" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
+<button name="decision" value="approve"${gated ? " disabled" : ""}>Allow</button>
 </div>
-${requiresAcknowledgement(details) ? acknowledgement : '<button name="decision" value="approve">Allow</button>'}
+${gated ? acknowledgement : ""}
 <button name="decision" value="deny" formnovalidate>Deny</button></form>`;
 }
 
