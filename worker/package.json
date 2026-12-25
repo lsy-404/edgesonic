@@ -37,7 +37,7 @@
     "@cloudflare/workers-oauth-provider": "1.2.4",
     "@modelcontextprotocol/server": "2.4.0",
     "@noble/hashes": "^2.4.0",
-    "@platform-kit/non-anthropic": "https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.0/platform-kit-non-anthropic-0.1.0.tgz",
+    "@platform-kit/non-anthropic": "https://github.com/lsy-404/platform-kit/releases/download/non-anthropic-v0.1.1/platform-kit-non-anthropic-0.1.1.tgz",
     "hono": "^4.12.22",
     "jose": "^6.2.12",
     "marked": "^17.0.6",
