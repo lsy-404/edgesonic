@@ -2,6 +2,7 @@
 
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getBuildInfo } from "../scripts/build-info.mjs";
 
@@ -21,6 +22,11 @@ export default defineConfig({
     {
       name: "edgesonic-build-info",
       generateBundle() {
+        this.emitFile({
+          type: "asset",
+          fileName: "mcp-fluent.css",
+          source: readFileSync(new URL(import.meta.resolve("@platform-kit/fluent/style.css"))),
+        });
         this.emitFile({
           type: "asset",
           fileName: "build-info.json",
