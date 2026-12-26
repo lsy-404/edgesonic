@@ -40,7 +40,7 @@ h1{font-size:1.6rem;line-height:1.3;margin:0 0 1rem;font-weight:600}
 .non-anthropic:not([hidden]){display:contents}
 .account{display:flex;justify-content:space-between;gap:1rem;background:var(--fluent-selection,#eee);padding:.75rem 1rem;border-radius:var(--fluent-radius,4px)}
 fieldset{min-width:0;margin:1.5rem 0 1rem;border:0;padding:0}
-legend{font-weight:600;padding:0 0 .5rem}
+legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 fieldset label{display:flex;align-items:center;gap:.75rem;padding:.65rem 0;border-top:1px solid var(--fluent-border,#ddd);cursor:pointer}
 input{accent-color:var(--fluent-accent,auto);width:1.1rem;height:1.1rem;flex:none}
 small{display:block;color:var(--fluent-muted,#555)}
@@ -50,7 +50,6 @@ button{margin:.6rem .5rem 0 0;min-width:6rem;cursor:pointer}
 
 export function loginPage(): Response {
   return new Response(`${head}<main><h1>EdgeSonic · MCP</h1>
-<p>${label("登录后，确认当前账号和应用可访问的权限。", "Sign in to review your account and the requested permissions.")}</p>
 <button class="fluent-button fluent-button--primary" type="button">${label("登录 EdgeSonic", "Sign in to EdgeSonic")}</button>
 </main><script>
 document.querySelector("button").onclick = () => {
@@ -67,15 +66,13 @@ export function consentPage(details: ConsentDescription, handle: string, usernam
 <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
 ${gated ? nonAnthropicNotice : ""}
 <section id="summary"${gated ? " hidden" : ""}>
-<h1 tabindex="-1">${label("授权访问 EdgeSonic", "Authorize access to EdgeSonic")}</h1>
-<p><strong><bdi>${escape(details.clientName)}</bdi></strong> ${label("请求通过 MCP 访问你的账号。", "requests access to your account via MCP.")}</p>
+<h1 tabindex="-1">${label("允许", "Allow")} <bdi>${escape(details.clientName)}</bdi> ${label("访问 EdgeSonic？", "to access EdgeSonic?")}</h1>
 <div class="account">${label("当前账号", "Current account")}<strong><bdi>${escape(username)}</bdi></strong></div>
-<fieldset><legend>${label("允许此应用执行以下操作", "Allow this app to")}</legend>
+<fieldset><legend>${label("访问权限", "Access permissions")}</legend>
 ${details.scope.map(s => `<label><input type="checkbox" name="scope"${s === "mcp:read" ? " checked disabled" : ""} value="${escape(s)}">${scopeLabels[s]}</label>`).join("")}
 </fieldset>
 <input type="hidden" name="scope" value="mcp:read">
-<small>${details.clientDomain ? escape(details.clientDomain) : label("应用名称未经验证", "Unverified app name")} · ${label("授权回调", "Redirect to")} <bdi>${escape(details.redirectHost)}</bdi></small>
-${details.redirectIsLoopback ? `<small>${label("此应用在本机运行。仅在你本人发起请求时确认。", "Only continue if you started this request on this computer.")}</small>` : ""}
+<small>${details.clientDomain ? escape(details.clientDomain) : label("应用名称未经验证", "Unverified app name")} · ${details.redirectIsLoopback ? label("本机回调", "Local redirect") : label("授权回调", "Redirect to")} <bdi>${escape(details.redirectHost)}</bdi></small>
 </section>
 <button name="decision" value="approve" class="fluent-button fluent-button--primary"${gated ? " hidden disabled" : ""}>${label("确认授权", "Authorize")}</button>
 <button name="decision" value="deny" class="fluent-button" formnovalidate>${label("取消", "Cancel")}</button>
