@@ -99,6 +99,17 @@ router.beforeEach((to) => {
   // to /login anyway, so this guard is purely to avoid a half-loaded SPA
   // flash on a tab that opened after the cookie expired.
   const loggedIn = !!localStorage.getItem("edgesonic_logged_in");
+  if (loggedIn && to.path === "/") {
+    const pending = sessionStorage.getItem("edgesonic_mcp_request");
+    if (pending) {
+      sessionStorage.removeItem("edgesonic_mcp_request");
+      const { query, expires } = JSON.parse(pending);
+      if (expires > Date.now() && typeof query === "string" && query.startsWith("?")) {
+        window.location.replace("/authorize" + query);
+        return false;
+      }
+    }
+  }
   if (!to.meta.public && !loggedIn) return "/login";
   if (to.path === "/login" && loggedIn) return "/";
 

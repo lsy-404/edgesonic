@@ -1,4 +1,4 @@
-import OAuthProvider, { AuthorizationError, type OAuthHelpers, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
+import OAuthProvider, { AuthorizationError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { lookupUser, SESSION_COOKIE } from "../auth";
 import { authorizeAccess } from "../utils/identityAuthority";
 import { resolveActivation } from "../utils/activation";
@@ -8,7 +8,7 @@ import { isDemoMode } from "../utils/demoMode";
 import { withMcpPrincipal, type McpPrincipal } from "./context";
 import { getFeature } from "../utils/features";
 import { acknowledgementError } from "@platform-kit/non-anthropic";
-import { acknowledgement, requiresAcknowledgement } from "./acknowledgement";
+import { consentPage, loginPage, requiresAcknowledgement } from "./consent";
 import { OAuthStore } from "./oauthStore";
 
 export { withMcpPrincipal } from "./context";
@@ -19,22 +19,22 @@ type Dispatcher = (request: Request, env: Env, ctx: ExecutionContext) => Promise
 type McpDispatcher = (request: Request, env: Env, ctx: ExecutionContext, principal: McpPrincipal) => Promise<Response> | Response;
 type GrantProps = { username: string; authSource: "local" | "sso"; issuer?: string; subject?: string };
 type ProviderEnv = Env & { OAUTH_KV: OAuthStore; OAUTH_PROVIDER: OAuthHelpers };
-const escape = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-async function session(request: Request, env: Env, ctx: ExecutionContext, app: Dispatcher): Promise<GrantProps | null> {
+async function session(request: Request, env: Env, ctx: ExecutionContext, app: Dispatcher): Promise<{ identity: GrantProps; level: number; permissions?: Record<string, boolean> } | Response | null> {
   const cookie = request.headers.get("Cookie") || "";
   const token = cookie.split(";").map(s => s.trim()).find(s => s.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
   if (!token) return null;
   const response = await app(new Request(new URL("/edgesonic/auth/me", request.url), { headers: { Cookie: cookie } }), env, ctx);
-  if (!response.ok) return null;
-  const info = await response.json<{ ok: boolean; username: string; level: number; authSource: "local" | "sso"; activation: { active: boolean } }>();
-  if (!info.ok || !info.activation.active || info.level === 0) return null;
-  if (info.authSource !== "sso") return { username: info.username, authSource: "local" };
+  if (!response.ok) return response.status === 401 ? null : new Response("Access denied", { status: response.status });
+  const info = await response.json<{ ok: boolean; username: string; level: number; permissions?: Record<string, boolean>; authSource: "local" | "sso"; activation: { active: boolean } }>();
+  if (!info.ok || !info.activation.active || info.level === 0 || info.permissions?.browse === false) return new Response("Access denied", { status: 403 });
+  const account = { level: info.level, permissions: info.permissions };
+  if (info.authSource !== "sso") return { ...account, identity: { username: info.username, authSource: "local" } };
   const row = await env.DB.prepare(`SELECT s.sso_issuer AS issuer, i.subject AS subject FROM sessions s
     JOIN oidc_identities i ON i.issuer = s.sso_issuer AND i.username = s.username
     WHERE s.token = ? AND s.username = ? AND s.expires_at > ? LIMIT 1`)
     .bind(token, info.username, Math.floor(Date.now() / 1000)).first<{ issuer: string; subject: string }>();
-  return row ? { username: info.username, authSource: "sso", ...row } : null;
+  return row ? { ...account, identity: { username: info.username, authSource: "sso", ...row } } : null;
 }
 
 async function livePrincipal(env: Env, url: string, props: GrantProps, scopes: string[]): Promise<McpPrincipal | null> {
@@ -64,30 +64,6 @@ async function livePrincipal(env: Env, url: string, props: GrantProps, scopes: s
   return { user, scopes: effective };
 }
 
-const scopeLabels: Record<string, string> = {
-  "mcp:read": "Search, inspect and download music / 搜索、检查和下载音乐",
-  "mcp:upload": "Upload files and submit tags / 上传文件和提交标签",
-  "mcp:write": "Edit metadata, organize files and transcode / 修改元数据、整理文件和转码",
-  "mcp:delete": "Permanently delete or overwrite files / 永久删除或覆盖文件",
-  "mcp:admin": "Administer users, activation, permissions, settings and server operations (administrators only) / 管理用户、激活、权限、设置和服务器操作（仅管理员）",
-};
-
-function consentPage(details: ConsentDescription, handle: string): string {
-  const gated = requiresAcknowledgement(details);
-  const scopes = [...new Set(["mcp:read", ...details.scope])].filter(s => (MCP_SCOPES as readonly string[]).includes(s));
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize MCP</title>
-${gated ? '<link rel="stylesheet" href="/mcp-fluent.css">' : ""}
-<form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
-<div id="summary"${gated ? " hidden" : ""}><h1 tabindex="-1">Allow ${escape(details.clientName)}?</h1>
-<p>${details.clientDomain ? `Published by ${escape(details.clientDomain)}.` : "This application's name is not verified."} Access will be sent to ${escape(details.redirectHost)}.</p>
-${details.redirectIsLoopback ? "<p>This grants access to an application on your computer. Continue only if you started this request.</p>" : ""}
-${scopes.map(s => `<label><input type="checkbox" name="scope" value="${escape(s)}"${s === "mcp:delete" || s === "mcp:admin" ? "" : " checked"}> ${scopeLabels[s]} (${escape(s)})</label><br>`).join("")}
-<button name="decision" value="approve"${gated ? ' class="fluent-button fluent-button--primary" disabled' : ""}>Allow</button>
-</div>
-${gated ? acknowledgement : ""}
-<button name="decision" value="deny"${gated ? ' class="fluent-button"' : ""} formnovalidate>Deny</button></form>`;
-}
-
 export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispatcher {
   return async (request, env, ctx) => {
     const path = new URL(request.url).pathname;
@@ -110,9 +86,10 @@ export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispa
       defaultHandler: { async fetch(req, e, context) {
         const pathname = new URL(req.url).pathname;
         if (pathname === "/edgesonic/mcp/grants" || pathname === "/edgesonic/mcp/grants/revoke") {
-          const identity = await session(req, e, context, app);
-          if (!identity) return new Response("Authentication required", { status: 401 });
-          const userId = encodeURIComponent(identity.username);
+          const account = await session(req, e, context, app);
+          if (account instanceof Response) return account;
+          if (!account) return new Response("Authentication required", { status: 401 });
+          const userId = encodeURIComponent(account.identity.username);
           if (pathname === "/edgesonic/mcp/grants" && req.method === "GET") {
             const result = await e.OAUTH_PROVIDER.listUserGrants(userId);
             return Response.json(result, { headers: { "Cache-Control": "no-store" } });
@@ -127,26 +104,39 @@ export function createMcpAuthHandler(app: Dispatcher, mcp: McpDispatcher): Dispa
           return new Response("Method not allowed", { status: 405 });
         }
         if (pathname !== "/authorize") return app(req, e, context);
-        const identity = await session(req, e, context, app);
-        if (!identity) return new Response("Sign in to EdgeSonic, then restart authorization.", { status: 401 });
+        const account = await session(req, e, context, app);
+        if (account instanceof Response) return account;
+        if (!account) return req.method === "GET" ? loginPage() : new Response("Sign in again", { status: 401 });
+        const { identity, level, permissions } = account;
         try {
           const oauth = e.OAUTH_PROVIDER;
           if (req.method === "GET") {
             const parsed = await oauth.parseAuthRequest(req);
             const details = await oauth.describeConsent(parsed);
-            const transaction = await oauth.beginConsent(parsed);
+            const demo = isDemoMode(e);
+            details.scope = [...new Set(["mcp:read", ...details.scope])].filter(scope => {
+              if (scope === "mcp:admin") return !demo && level >= MCP_ADMIN_LEVEL;
+              if (scope === "mcp:delete") return !demo && permissions?.delete !== false;
+              if (scope === "mcp:upload") return permissions?.upload !== false;
+              return scope === "mcp:read" || scope === "mcp:write";
+            });
+            const bound = { ...parsed, scope: details.scope, account: identity.username, gated: requiresAcknowledgement(details) };
+            const transaction = await oauth.beginConsent(bound);
             transaction.headers.set("Content-Type", "text/html; charset=utf-8");
-            return new Response(consentPage(details, transaction.handle), { headers: transaction.headers });
+            return new Response(consentPage(details, transaction.handle, identity.username), { headers: transaction.headers });
           }
           if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
           const form = await req.formData();
           const handle = String(form.get("handle") || "");
           if (form.get("decision") !== "approve") { const denied = await oauth.denyConsent(req, handle); return new Response(null, { status: 302, headers: denied.headers }); }
-          const selected = form.getAll("scope").map(String).filter(s => (MCP_SCOPES as readonly string[]).includes(s));
+          const approved = await oauth.approveConsent(req, handle);
+          const bound = approved.request as typeof approved.request & { account: string; gated: boolean };
+          if (bound.account !== identity.username) return new Response("Account changed. Restart authorization.", { status: 403, headers: approved.headers });
+          const selected = [...new Set(form.getAll("scope").map(String))];
+          if (selected.some(scope => !bound.scope.includes(scope))) return new Response("Invalid scope", { status: 400, headers: approved.headers });
           const principal = await livePrincipal(e, req.url, identity, selected);
           if (!principal) return new Response("Access denied", { status: 403 });
-          const approved = await oauth.approveConsent(req, handle, { scope: principal.scopes });
-          if (requiresAcknowledgement(await oauth.describeConsent(approved.request))) {
+          if (bound.gated) {
             const error = acknowledgementError(form);
             if (error) return new Response(error, { status: 400, headers: approved.headers });
           }
