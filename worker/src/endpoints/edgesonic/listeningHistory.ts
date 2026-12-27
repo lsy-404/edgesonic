@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
 import { Hono } from "hono";
 import { permissionMiddleware } from "../../auth";
+import { listeningRankings, type ListeningRank } from "../../utils/listeningRankings";
 import type { User } from "../../types/entities";
 
 export const listeningHistoryRoutes = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -48,18 +49,16 @@ listeningHistoryRoutes.get("/listening-history/analysis", permissionMiddleware("
   const start = Date.UTC(year, month ? month - 1 : 0, 1) / 86400000;
   const end = Date.UTC(year, month || 12, 1) / 86400000;
   const db = c.env.DB;
-  const range = "FROM listening_summary WHERE username = ? AND day >= ? AND day < ?";
   const args = [c.get("user").username, start, end];
-  const [daily, artists, tracks] = await db.batch([
-    db.prepare(`SELECT day, SUM(plays) AS plays ${range} GROUP BY day`).bind(...args),
-    db.prepare(`SELECT artist, SUM(plays) AS plays, COUNT(*) OVER () AS total ${range} AND artist <> ''
-      GROUP BY artist ORDER BY plays DESC, artist COLLATE NOCASE, artist LIMIT 10`).bind(...args),
-    db.prepare(`SELECT title, artist, SUM(plays) AS plays, COUNT(*) OVER () AS total ${range}
-      GROUP BY artist, title ORDER BY plays DESC, title COLLATE NOCASE, artist, title LIMIT 10`).bind(...args),
+  const [daily, rankings] = await db.batch([
+    db.prepare(`SELECT day, SUM(plays) AS plays FROM listening_summary
+      WHERE username = ? AND day >= ? AND day < ? GROUP BY day`).bind(...args),
+    db.prepare(listeningRankings).bind(...args),
   ]);
-  type Ranking = { artist: string; plays: number; total: number };
-  const topArtists = artists.results as Ranking[];
-  const topTracks = tracks.results as (Ranking & { title: string })[];
+  const rows = rankings.results as ListeningRank[];
+  const topArtists = rows.filter(row => row.kind === "artist");
+  const topAlbums = rows.filter(row => row.kind === "album");
+  const topTracks = rows.filter(row => row.kind === "track");
   const trend = Array.from({ length: month ? end - start : 12 }, (_, i) => ({
     bucket: period + "-" + String(i + 1).padStart(2, "0"), plays: 0,
   }));
@@ -71,9 +70,11 @@ listeningHistoryRoutes.get("/listening-history/analysis", permissionMiddleware("
   }
   return c.json({
     period, plays, activeDays: daily.results.length, trend,
-    artists: topArtists[0]?.total ?? 0, tracks: topTracks[0]?.total ?? 0,
-    topArtists: topArtists.map(({ artist, plays }) => ({ artist, plays })),
-    topTracks: topTracks.map(({ title, artist, plays }) => ({ title, artist, plays })),
+    artists: topArtists[0]?.total ?? 0, albums: topAlbums[0]?.total ?? 0, tracks: topTracks[0]?.total ?? 0,
+    topArtists: topArtists.map(({ id, name, plays, cover }) => ({ id, artist: name, plays, coverArt: cover })),
+    topAlbums: topAlbums.map(({ id, album, artist, plays, cover }) => ({ id, album, artist, plays, coverArt: cover })),
+    topTracks: topTracks.map(({ id, name, artist, album, plays, cover, playable }) =>
+      ({ id, title: name, artist, album, plays, coverArt: cover, playable: playable === 1 })),
   });
 });
 
