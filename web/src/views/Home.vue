@@ -21,7 +21,7 @@ import { usePlayerStore } from "../stores/player";
 import { listeningRevision } from "../lib/listeningRevision";
 import { FluentButton, FluentProgressRing } from "@platform-kit/fluent/vue";
 
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 const router = useRouter();
 const { authFetch, edgesonicPost, coverArtUrl, hasPerm } = useAuth();
 const player = usePlayerStore();
@@ -290,7 +290,7 @@ onBeforeUnmount(() => {
         <Icon name="heart" />{{ msg("liked") }}</FluentButton
       ><FluentButton @click="go('/playlists')">
         <Icon name="playlist" />{{ msg("playlists") }}
-      </FluentButton><FluentButton @click="go('/listening-history')"><Icon name="clock" />{{ msg("history") }}</FluentButton>
+      </FluentButton><FluentButton @click="go('/listening-history')"><Icon name="clock" />{{ t("app.menu.listeningReport") }}</FluentButton>
     </nav>
     <section v-if="!empty && hasPerm('browse') && hasPerm('stream')" class="mix-section" :aria-label="msg('mixes')">
       <header class="section-heading"><div><h2>{{ msg("mixes") }}</h2><p>{{ msg("mixesHint") }}</p></div></header>

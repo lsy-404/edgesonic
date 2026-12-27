@@ -1,6 +1,5 @@
 export const homeMessages = {
   "zh-CN": {
-    history: "听歌历史",
     mixes: "为你准备",
     mixesHint: "按个人收藏和收听记录即刻播放",
     neverPlayed: "从未听过",
@@ -51,7 +50,6 @@ export const homeMessages = {
     albumLoadFailed: "无法加载这张专辑。",
   },
   en: {
-    history: "Listening history",
     mixes: "Made for you",
     mixesHint: "Play from your favorites and listening history",
     neverPlayed: "Never played",

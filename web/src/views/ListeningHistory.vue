@@ -31,7 +31,7 @@ interface Analysis {
   longestStreak: number;
 }
 interface HistoryResponse { enabled: boolean; events: HistoryEvent[]; next: Cursor | null; stats: Stats }
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 const { edgesonicFetch, edgesonicPost, hasPerm } = useAuth();
 const player = usePlayerStore();
 const zh = computed(() => locale.value === "zh-CN");
@@ -185,7 +185,7 @@ onBeforeUnmount(() => { request++; analysisRequest++; abort?.abort(); clearAbort
 <template>
   <main class="history-page">
     <header class="heading">
-      <h1>{{ label("听歌历史", "Listening history") }}</h1>
+      <h1>{{ t("app.menu.listeningReport") }}</h1>
       <button v-if="canRecord" class="btn-secondary" :disabled="busy || loading" @click="setEnabled(!enabled)">
         {{ enabled ? label("暂停记录", "Pause recording") : label("开启记录", "Enable recording") }}
       </button>
