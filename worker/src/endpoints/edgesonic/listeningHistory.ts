@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-under-RS
+import { DAY_MS, periodOf, reportPeriod } from "../../../../shared/listeningPeriod";
 import { Hono } from "hono";
 import { permissionMiddleware } from "../../auth";
 import { listeningRankings, type ListeningRank } from "../../utils/listeningRankings";
@@ -44,32 +45,61 @@ listeningHistoryRoutes.get("/listening-history", permissionMiddleware("browse"),
 
 listeningHistoryRoutes.get("/listening-history/analysis", permissionMiddleware("browse"), async (c) => {
   const period = c.req.query("period") ?? "";
-  if (!/^[1-9]\d{3}(-(0[1-9]|1[0-2]))?$/.test(period)) return c.json({ error: "Invalid period" }, 400);
-  const [year, month] = period.split("-").map(Number);
-  const start = Date.UTC(year, month ? month - 1 : 0, 1) / 86400000;
-  const end = Date.UTC(year, month || 12, 1) / 86400000;
+  const range = reportPeriod(period);
+  if (!range) return c.json({ error: "Invalid period" }, 400);
+  const { kind, start, end, previous } = range;
   const db = c.env.DB;
-  const args = [c.get("user").username, start, end];
+  const username = c.get("user").username;
+  const today = Math.floor(Date.now() / DAY_MS);
+  const until = Math.min(end, today + 1);
   const [daily, rankings] = await db.batch([
     db.prepare(`SELECT day, SUM(plays) AS plays FROM listening_summary
-      WHERE username = ? AND day >= ? AND day < ? GROUP BY day`).bind(...args),
-    db.prepare(listeningRankings).bind(...args),
+      WHERE username = ? AND day >= ? AND day < ? GROUP BY day`).bind(username, previous, until),
+    db.prepare(listeningRankings).bind(username, start, until),
   ]);
   const rows = rankings.results as ListeningRank[];
   const topArtists = rows.filter(row => row.kind === "artist");
   const topAlbums = rows.filter(row => row.kind === "album");
   const topTracks = rows.filter(row => row.kind === "track");
-  const trend = Array.from({ length: month ? end - start : 12 }, (_, i) => ({
-    bucket: period + "-" + String(i + 1).padStart(2, "0"), plays: 0,
-  }));
-  let plays = 0;
-  for (const row of daily.results as Array<{ day: number; plays: number }>) {
-    const index = month ? row.day - start : new Date(row.day * 86400000).getUTCMonth();
-    trend[index].plays += row.plays;
-    plays += row.plays;
+  const counts = new Map((daily.results as Array<{ day: number; plays: number }>).map(row => [row.day, row.plays]));
+  function series(first: number, limit: number) {
+    const buckets = new Map<string, number>();
+    for (let day = first; day < limit; day++) {
+      const bucket = new Date(day * DAY_MS).toISOString().slice(0, kind === "year" ? 7 : 10);
+      buckets.set(bucket, (buckets.get(bucket) ?? 0) + (counts.get(day) ?? 0));
+    }
+    return Array.from(buckets, ([bucket, plays]) => ({ bucket, plays }));
   }
+  const trend = series(start, until);
+  const previousTrend = series(previous, Math.min(today + 1, start));
+  const plays = trend.reduce((sum, row) => sum + row.plays, 0);
+  let activeDays = 0;
+  let streak = 0;
+  let longestStreak = 0;
+  let peak: { date: string; plays: number } | null = null;
+  for (let day = start; day < until; day++) {
+    const count = counts.get(day) ?? 0;
+    streak = count ? streak + 1 : 0;
+    if (!count) continue;
+    activeDays++;
+    longestStreak = Math.max(longestStreak, streak);
+    if (!peak || count > peak.plays) peak = { date: new Date(day * DAY_MS).toISOString().slice(0, 10), plays: count };
+  }
+  // Compare the same calendar dates through today, including leap years and short months.
+  let cutoff = start;
+  if (until < end) {
+    const date = new Date(today * DAY_MS);
+    if (kind === "year") {
+      const y = date.getUTCFullYear() - 1;
+      const m = date.getUTCMonth();
+      cutoff = Math.min(Date.UTC(y, m, date.getUTCDate() + 1), Date.UTC(y, m + 1, 1)) / DAY_MS;
+    } else cutoff = Math.min(start, previous + Math.max(0, until - start));
+  }
+  let previousPlays = 0;
+  for (const [day, count] of counts) if (day < cutoff && day < start) previousPlays += count;
   return c.json({
-    period, plays, activeDays: daily.results.length, trend,
+    period, plays, activeDays, trend, peak, longestStreak, partial: until < end,
+    previous: { period: periodOf(new Date(previous * DAY_MS), kind), plays: previousPlays, trend: previousTrend },
     artists: topArtists[0]?.total ?? 0, albums: topAlbums[0]?.total ?? 0, tracks: topTracks[0]?.total ?? 0,
     topArtists: topArtists.map(({ id, name, plays, cover }) => ({ id, artist: name, plays, coverArt: cover })),
     topAlbums: topAlbums.map(({ id, album, artist, plays, cover }) => ({ id, album, artist, plays, coverArt: cover })),
