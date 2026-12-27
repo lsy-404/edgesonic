@@ -20,11 +20,11 @@
 // declaration + browsing field enrichment work.
 
 import { Hono } from "hono";
-import { createQueries } from "../../db/queries";
+import { createQueries, prepareScrobble } from "../../db/queries";
 import { permissionMiddleware, subsonicError } from "../../auth";
 import { subsonicOK } from "../../utils/xml";
 import { pushStars } from "../../utils/peerSync";
-import { getListeningHistoryRevision, recordListeningEvents } from "../../utils/listeningHistory";
+import { getListeningHistoryRevision, prepareListeningEvents } from "../../utils/listeningHistory";
 import { mapArtist, mapAlbum, mapSong, type AnnotationLite } from "../../types/subsonic";
 import type { User, Annotation } from "../../types/entities";
 
@@ -188,6 +188,14 @@ const scrobbleHandler = async (c: import("hono").Context) => {
   const queries = createQueries(env.DB);
   const nowSec = Math.floor(Date.now() / 1000);
 
+  const browser = c.get("authSource") === "cookie";
+  const playId = submission && browser && ids.length === 1 ? c.req.query("playId") : undefined;
+  if (playId !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(playId)) {
+    return c.text(subsonicError(10, "Invalid playId"), 400, XML);
+  }
+  const reportedAt = playId && Number.isSafeInteger(Number(times[0]))
+    ? Math.min(nowSec, Math.floor(Number(times[0]) / 1000)) : nowSec;
+
   // The *last* id in the request is the currently-playing track. The
   // Subsonic protocol allows batched scrobbles but the now-playing notion is
   // singular per user → take the last entry as the "now" track.
@@ -200,8 +208,8 @@ const scrobbleHandler = async (c: import("hono").Context) => {
       "   song_id = excluded.song_id," +
       "   started_at = excluded.started_at," +
       "   client_id = excluded.client_id," +
-      "   updated_at = excluded.updated_at"
-    ).bind(user.username, nowSongId, nowSec, clientId, nowSec).run();
+      "   updated_at = excluded.updated_at WHERE excluded.updated_at >= now_playing.updated_at"
+    ).bind(user.username, nowSongId, reportedAt, clientId, reportedAt).run();
   } catch {
     // D1 write is best-effort: a failure must not block the scrobble ack.
   }
@@ -211,11 +219,29 @@ const scrobbleHandler = async (c: import("hono").Context) => {
       const ms = times[index] ? parseInt(times[index], 10) : NaN;
       return { id, time: Number.isFinite(ms) ? Math.floor(ms / 1000) : nowSec };
     });
-    let revision: number | null = null;
-    try { revision = await getListeningHistoryRevision(env.DB, user.username); } catch { /* history must not block scrobbling */ }
-    await queries.scrobbleSong(user.username, submissions);
-    if (revision !== null) {
-      try { await recordListeningEvents(env.DB, user.username, submissions, revision); } catch { /* history must not block scrobbling */ }
+    const db = env.DB;
+    const username = user.username;
+    const revision = await getListeningHistoryRevision(db, username).catch((error) => {
+      if (browser) throw error;
+      console.error("Could not read listening settings", error);
+      return null;
+    });
+    if (revision === null && !playId) {
+      await queries.scrobbleSong(username, submissions);
+    } else {
+      const batch = [prepareScrobble(db, username, submissions, playId)];
+      if (revision !== null) {
+        batch.push(prepareListeningEvents(db, username, submissions, revision,
+          browser ? "browser" : "client", c.req.header("user-agent")?.slice(0, 1024) || null, playId));
+      }
+      if (playId) {
+        batch.push(db.prepare("INSERT OR IGNORE INTO listening_receipts (username, play_id, received) VALUES (?, ?, ?)")
+          .bind(username, playId, nowSec));
+        batch.push(db.prepare(`DELETE FROM listening_receipts WHERE (username, play_id) IN (
+          SELECT username, play_id FROM listening_receipts WHERE received < ? LIMIT 16
+        )`).bind(nowSec - 86400));
+      }
+      await db.batch(batch);
     }
   }
   return c.text(subsonicOK({}), 200, XML);

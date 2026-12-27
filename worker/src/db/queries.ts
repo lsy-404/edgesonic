@@ -87,6 +87,17 @@ SELECT
     JOIN albums al ON al.id = sm.album_id) AS albums,
   (SELECT COUNT(*) FROM playable) AS songs`;
 
+export function prepareScrobble(db: D1Database, userId: string, submissions: Array<{ id: string; time?: number }>, playId?: string) {
+  return db.prepare(
+    `INSERT INTO annotations (user_id, item_id, item_type, play_count, play_date, starred)
+     SELECT ?, json_extract(value, '$.id'), 'song', 1, json_extract(value, '$.time'), 0
+     FROM json_each(?) WHERE ${playId ? "NOT EXISTS (SELECT 1 FROM listening_receipts WHERE username = ? AND play_id = ?)" : "true"}
+     ON CONFLICT(user_id, item_id, item_type) DO UPDATE SET
+       play_count = COALESCE(annotations.play_count, 0) + 1,
+       play_date = MAX(COALESCE(annotations.play_date, 0), excluded.play_date)`
+  ).bind(userId, JSON.stringify(submissions), ...(playId ? [userId, playId] : []));
+}
+
 export function createQueries(db: D1Database) {
   return {
     // Artists
@@ -680,14 +691,7 @@ export function createQueries(db: D1Database) {
     // Increment play_count + write play_date. Always treats item as 'song'.
     async scrobbleSong(userId: string, songId: string | Array<{ id: string; time: number }>, playDateSec?: number): Promise<void> {
       const submissions = typeof songId === "string" ? [{ id: songId, time: playDateSec }] : songId;
-      await db.prepare(
-        `INSERT INTO annotations (user_id, item_id, item_type, play_count, play_date, starred)
-         SELECT ?, json_extract(value, '$.id'), 'song', 1, json_extract(value, '$.time'), 0
-         FROM json_each(?) WHERE true
-         ON CONFLICT(user_id, item_id, item_type) DO UPDATE SET
-           play_count = COALESCE(annotations.play_count, 0) + 1,
-           play_date = excluded.play_date`
-      ).bind(userId, JSON.stringify(submissions)).run();
+      await prepareScrobble(db, userId, submissions).run();
     },
 
     // getStarred / getStarred2 — three queries (artist / album / song) joined to entity tables.

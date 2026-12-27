@@ -709,10 +709,43 @@ CREATE TABLE IF NOT EXISTS listening_history_events (
   played_at INTEGER NOT NULL,
   title TEXT NOT NULL,
   artist TEXT NOT NULL,
-  album TEXT NOT NULL
+  album TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'unknown',
+  user_agent TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_listening_history_user_time ON listening_history_events(username, played_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_listening_history_song ON listening_history_events(song_id);
+
+CREATE INDEX IF NOT EXISTS idx_history_clear ON listening_history_events(username, id);
+
+CREATE TABLE IF NOT EXISTS listening_receipts (
+  username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  play_id TEXT NOT NULL,
+  received INTEGER NOT NULL,
+  PRIMARY KEY (username, play_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_receipts_received ON listening_receipts(received);
+
+CREATE TABLE IF NOT EXISTS listening_summary (
+  username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+  day INTEGER NOT NULL,
+  artist TEXT NOT NULL,
+  title TEXT NOT NULL,
+  plays INTEGER NOT NULL,
+  PRIMARY KEY (username, day, artist, title)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS listening_summary_insert AFTER INSERT ON listening_history_events BEGIN
+  INSERT INTO listening_summary (username, day, artist, title, plays)
+  VALUES (NEW.username, NEW.played_at / 86400, NEW.artist, NEW.title, 1)
+  ON CONFLICT(username, day, artist, title) DO UPDATE SET plays = plays + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS listening_summary_delete AFTER DELETE ON listening_history_events BEGIN
+  UPDATE listening_summary SET plays = plays - 1
+  WHERE username = OLD.username AND day = OLD.played_at / 86400 AND artist = OLD.artist AND title = OLD.title;
+  DELETE FROM listening_summary
+  WHERE username = OLD.username AND day = OLD.played_at / 86400 AND artist = OLD.artist AND title = OLD.title AND plays = 0;
+END;
 
 -- Clone identity map: remote Subsonic ids are not always valid local ids.
 -- Persist source-scoped mappings so clone audio, playlists and stars all point

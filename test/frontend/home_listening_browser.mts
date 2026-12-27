@@ -14,6 +14,7 @@ await mkdir(output, { recursive: true });
 const sqlite = createDb();
 sqlite.exec(`
   INSERT INTO users(username, master_password, level) VALUES ('browser-fixture', 'fixture', 3);
+  INSERT INTO listening_history_settings(username, enabled) VALUES ('browser-fixture', 1);
   INSERT INTO artists(id, name) VALUES ('artist-fixture', 'Fixture artist');
   INSERT INTO albums(id, name, song_count, duration, created_at) VALUES
     ('album-a', 'Listening album A', 2, 12, 100),
@@ -32,6 +33,7 @@ const app = new Hono<any>();
 app.use("*", async (context, next) => {
   context.set("user", { username: "browser-fixture", level: 3, enabled: 1 });
   context.set("authMethod", "session");
+  context.set("authSource", "cookie");
   await next();
 });
 app.route("/rest", annotationRoutes);
@@ -66,7 +68,6 @@ await context.route("**/*", async (route: any) => {
     if (endpoint === "stream") return route.fulfill({ contentType: "audio/wav", body: wav });
     if (endpoint === "getCoverArt") return route.fulfill({ status: 204, body: "" });
     if (endpoint === "scrobble" && failSubmission) {
-      failSubmission = false;
       return route.fulfill({ status: 503, body: "Temporary fixture failure" });
     }
     if (["getAlbumList2", "getAlbum", "getSong", "scrobble"].includes(endpoint)) {
@@ -140,11 +141,12 @@ try {
   await playAlbum("Unplayed album C");
   await page.waitForFunction(() => Number(document.querySelector(".pb-title")?.textContent?.includes("Unplayed track C")) && document.querySelector(".pb-progress") !== null);
   await page.waitForTimeout(4200);
-  assert.equal(failSubmission, false, "failed report was attempted");
+  assert.ok(calls.some(call => call.endpoint === "scrobble" && call.id === "song-c"), "failed report was attempted");
   assert.equal(count("song-c"), 0, "failed response does not create a play");
   assert.match(await page.locator(".pb-play").getAttribute("title") || "", /pause/i, "reporting failure does not stop playback");
   await pause();
   await expectOrder("Popular albums", ["Listening album A", "Listening album B"]);
+  failSubmission = false;
   canReport = false;
   await page.goto(`${base}/?denied=1#/`);
   await expectOrder("New additions", ["Unplayed album C", "Listening album B", "Listening album A"]);

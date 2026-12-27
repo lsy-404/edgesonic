@@ -12,7 +12,7 @@ import { beginAudioRequest, beginRequest, describeAudio, endAudioRequest } from 
 import { repairFlacPictureMime } from "../lib/flacRepair";
 import { extractEmbeddedCover } from "../lib/embeddedCover";
 import { ListeningProgress, listeningReportId } from "../lib/listeningProgress";
-import { notifyListeningRecorded } from "../lib/listeningRevision";
+import { reportListening, resumeListeningReports, discardListeningReports } from "../lib/listeningReports";
 import { i18n } from "../i18n";
 import { showError } from "./toast";
 import { setupMediaSession, syncMediaSession, clearMediaSession } from "../lib/mediaSession";
@@ -78,6 +78,7 @@ export const usePlayerStore = defineStore("player", () => {
     "edgesonic:currentTime",
     "edgesonic:playMode",
     "edgesonic:playing",
+    "edgesonic:listeningProgress",
   ];
   for (const key of PLAYER_SESSION_KEYS) localStorage.removeItem(key);
   const playbackStorage = sessionStorage;
@@ -187,20 +188,16 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   const listeningProgress = new ListeningProgress();
-  watch(() => current.value?.id, () => listeningProgress.reset());
+  watch(() => current.value?.id, () => listeningProgress.reset(), { flush: "sync" });
+  window.addEventListener("online", resumeListeningReports);
+  resumeListeningReports();
 
-  async function reportListening(track: Track) {
-    if (track.offline) return;
-    const id = listeningReportId(track);
-    if (!id) return;
-    try {
-      const { authFetch, hasPerm } = useAuth();
-      if (!hasPerm("edit_annotations")) return;
-      const xml = await authFetch("scrobble", { id, time: String(Date.now()), submission: "true" });
-      if (/<subsonic-response\b[^>]*\bstatus=["']ok["']/i.test(xml) && !/<error\b/i.test(xml))
-        notifyListeningRecorded();
-    } catch {
-      // A failed listening report must not interrupt audio playback.
+  function updateListening(el: HTMLAudioElement, playing: boolean) {
+    if (el !== active || playbackTrackIdByElement.get(el) !== current.value?.id || el.seeking) return;
+    if (el.ended && fallbackStateByElement.has(el)) return;
+    if (listeningProgress.update({ currentTime: el.currentTime, duration: el.duration, playing })) {
+      const track = current.value;
+      if (track && (!track.offline || track.offline.owner === currentOfflineOwner())) reportListening(listeningReportId(track));
     }
   }
 
@@ -400,11 +397,15 @@ export const usePlayerStore = defineStore("player", () => {
   const playbackTrackIdByElement = new WeakMap<HTMLAudioElement, string>();
 
   window.addEventListener("pagehide", () => {
+    if (active) updateListening(active, !active.paused);
     _isUnloading = true;
     playbackStorage.setItem("edgesonic:playing", playing.value ? "1" : "0");
     if (hasTrack.value) {
       const position = active && Number.isFinite(active.currentTime) ? active.currentTime : currentTime.value;
       playbackStorage.setItem("edgesonic:currentTime", String(Math.floor(position)));
+      playbackStorage.setItem("edgesonic:listeningProgress", JSON.stringify({
+        id: current.value?.id, ...listeningProgress.snapshot(),
+      }));
     }
   });
   window.addEventListener("pageshow", () => { _isUnloading = false; });
@@ -967,10 +968,7 @@ export const usePlayerStore = defineStore("player", () => {
       currentTime.value = el.currentTime;
       const dur = el.duration;
       if (el.seeking) listeningProgress.anchor(el.currentTime);
-      else if (listeningProgress.update({ currentTime: el.currentTime, duration: dur, playing: !el.paused })) {
-        const track = current.value;
-        if (track) void reportListening(track);
-      }
+      else updateListening(el, !el.paused || playing.value || el.ended);
       if (isFinite(dur) && dur > 0) {
         const remaining = dur - el.currentTime;
         prefetchNextTrackData();
@@ -993,7 +991,10 @@ export const usePlayerStore = defineStore("player", () => {
     });
     el.addEventListener("play", () => {
       console.log("[Player] play event", describeAudio(el));
-      if (el === active) playing.value = true;
+      if (el === active) {
+        listeningProgress.anchor(el.currentTime);
+        playing.value = true;
+      }
     });
     el.addEventListener("pause", () => {
       console.log("[Player] pause event");
@@ -1001,6 +1002,7 @@ export const usePlayerStore = defineStore("player", () => {
       if (el === active) {
         // Partial audio emits pause before ended while the remaining bytes are still needed.
         if (el.ended && fallbackStateByElement.has(el)) return;
+        updateListening(el, true);
         playing.value = false;
         abortFallbackWork(el);
         invalidatePreload();
@@ -1017,7 +1019,6 @@ export const usePlayerStore = defineStore("player", () => {
           return;
         }
         endedSequence.value++;
-        if (playMode.value === "single") listeningProgress.reset();
         next();
       }
     });
@@ -1310,6 +1311,7 @@ export const usePlayerStore = defineStore("player", () => {
 
   /** Replace queue and start playing at startIndex. */
   function setQueue(tracks: Track[], startIndex = 0, options: { autoplay?: boolean; startTime?: number } = {}) {
+    if (active) updateListening(active, !active.paused);
     listeningProgress.reset();
     _pendingRestoreTime = Number.isFinite(options.startTime) && (options.startTime ?? 0) > 0 ? options.startTime! : null;
     invalidatePreload();
@@ -1348,6 +1350,7 @@ export const usePlayerStore = defineStore("player", () => {
       return;
     }
     const removingCurrent = i === index.value;
+    if (removingCurrent && active) updateListening(active, !active.paused);
     invalidatePreload();
     queue.value.splice(i, 1);
     if (i < index.value) index.value--;
@@ -1357,6 +1360,7 @@ export const usePlayerStore = defineStore("player", () => {
 
   function playAt(i: number) {
     if (i < 0 || i >= queue.value.length) return;
+    if (active) updateListening(active, !active.paused || active.ended);
     listeningProgress.reset();
     _pendingRestoreTime = null; // cancel restore when user explicitly navigates
     index.value = i;
@@ -1408,7 +1412,7 @@ export const usePlayerStore = defineStore("player", () => {
   function next() {
     if (playMode.value === "single") {
       // Repeat current track
-      if (active) { listeningProgress.reset(); active.currentTime = 0; void active.play().catch(() => {}); }
+      if (active) { updateListening(active, !active.paused || active.ended); listeningProgress.reset(); active.currentTime = 0; void active.play().catch(() => {}); }
       return;
     }
     if (playMode.value === "shuffle") {
@@ -1428,7 +1432,12 @@ export const usePlayerStore = defineStore("player", () => {
   function prev() {
     if (!active) return;
     // Restart current track if more than 3s in, like most players.
-    if (active.currentTime > 3) { active.currentTime = 0; return; }
+    if (active.currentTime > 3) {
+      updateListening(active, !active.paused);
+      listeningProgress.reset();
+      active.currentTime = 0;
+      return;
+    }
     if (playMode.value === "shuffle") {
       const pos = _shuffleOrder.indexOf(index.value);
       if (pos > 0) { playAt(_shuffleOrder[pos - 1]); return; }
@@ -1463,6 +1472,7 @@ export const usePlayerStore = defineStore("player", () => {
 
   /** Stop playback and clear queue (e.g. on logout). */
   function clear() {
+    if (active) updateListening(active, !active.paused);
     _pendingRestoreTime = null;
     invalidatePreload();
     for (const el of [elA, elB]) {
@@ -1476,6 +1486,7 @@ export const usePlayerStore = defineStore("player", () => {
     currentTime.value = 0;
     duration.value = 0;
     bufferedRanges.value = [];
+    if (!useAuth().username.value) discardListeningReports();
     // Clear persisted player state on logout so the next session starts fresh.
     for (const key of PLAYER_SESSION_KEYS) playbackStorage.removeItem(key);
   }
@@ -1523,6 +1534,9 @@ export const usePlayerStore = defineStore("player", () => {
         index.value = savedIdx;
         duration.value = saved[savedIdx].duration || 0;
         if (!isNaN(rawTime) && rawTime > 0) {
+          const progress = JSON.parse(playbackStorage.getItem("edgesonic:listeningProgress") || "null");
+          if (progress?.id === saved[savedIdx].id) listeningProgress.restore(progress);
+          playbackStorage.removeItem("edgesonic:listeningProgress");
           _pendingRestoreTime = rawTime;
           currentTime.value = rawTime; // show saved position in UI immediately
         }
