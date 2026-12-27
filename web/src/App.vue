@@ -136,7 +136,7 @@ watch(isLoggedIn, (now) => {
   }
 }, { immediate: true });
 
-const pageOrder = ["/", "/library", "/starred", "/playlists", "/radio", "/podcasts", "/shares", "/dashboard", "/files", "/sources", "/users", "/tools", "/settings", "/subsonic-clients", "/about"];
+const pageOrder = ["/", "/library", "/starred", "/playlists", "/listening-history", "/radio", "/podcasts", "/shares", "/dashboard", "/files", "/sources", "/users", "/tools", "/settings", "/subsonic-clients", "/about"];
 const pageTransitionName = ref("page-next");
 watch(() => route.path, (to, from) => {
   pageTransitionName.value = pageOrder.indexOf(to) < pageOrder.indexOf(from) ? "page-previous" : "page-next";
@@ -230,6 +230,7 @@ const groups = computed<NavGroup[]>(() => {
         { label: t("app.menu.library"), path: "/library", minLevel: 0, icon: "library" },
         { label: t("app.menu.starred"), path: "/starred", minLevel: 0, icon: "heart" },
         { label: t("app.menu.playlists"), path: "/playlists", minLevel: 0, icon: "playlist" },
+        { label: t("app.menu.listeningReport"), path: "/listening-history", minLevel: 0, perm: "browse", icon: "trending" },
         ...(offlineOwner.value ? [{ label: t("offline.title"), path: "/offline", minLevel: 1, icon: "download" }] : []),
         { label: t("app.menu.videos"), path: "/videos", minLevel: 0, icon: "note" },
         { label: t("app.menu.radio"), path: "/radio", minLevel: 0, icon: "radio" },
