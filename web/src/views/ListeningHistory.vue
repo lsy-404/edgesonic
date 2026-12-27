@@ -166,9 +166,16 @@ async function clearHistory() {
   } catch { if (!controller.signal.aborted) error.value = label("无法清空听歌历史。", "Could not clear listening history."); }
   finally { if (clearAbort === controller) clearAbort = null; busy.value = false; }
 }
-function dateText(seconds: number) {
+function sourceText(source: HistoryEvent["source"]) {
+  if (source === "browser") return label("浏览器", "Browser");
+  if (source === "client") return label("客户端", "Client");
+  return label("未知来源", "Unknown source");
+}
+const shortDate = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }));
+const exactDate = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "long" }));
+function dateText(seconds: number, exact = false) {
   const date = new Date(seconds * 1000);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return Number.isNaN(date.getTime()) ? "—" : (exact ? exactDate : shortDate).value.format(date);
 }
 function play(event: HistoryEvent) {
   if (!event.songId || !event.playable) return;
@@ -231,13 +238,29 @@ onBeforeUnmount(() => { request++; analysisRequest++; abort?.abort(); clearAbort
       </span>
     </section>
     <section class="history-list" :aria-busy="loading">
-      <div class="list-heading"><h2>{{ label("最近播放", "Recent plays") }}</h2><button v-if="canRecord && events.length" class="btn-secondary" :disabled="busy" @click="openClear">{{ label("清空历史", "Clear history") }}</button></div>
+      <div class="list-heading"><h2>{{ label("播放记录", "Play history") }}</h2><button v-if="canRecord && events.length" class="btn-secondary" :disabled="busy" @click="openClear">{{ label("清空历史", "Clear history") }}</button></div>
       <p v-if="loading && !events.length" class="hint">{{ label("正在加载…", "Loading…") }}</p>
       <p v-else-if="!events.length && !error" class="hint">{{ label("还没有记录。", "No plays recorded yet.") }}</p>
       <div v-for="event in events" :key="event.id" class="history-row">
         <button class="play" :disabled="!event.playable || !hasPerm('stream')" :aria-label="label('播放 ', 'Play ') + event.title" @click="play(event)"><Icon name="play" :size="16" /></button>
-        <div class="track"><strong>{{ event.title }}</strong><span>{{ event.artist }}<template v-if="event.album"> · {{ event.album }}</template></span></div>
-        <div class="event-meta"><time>{{ dateText(event.playedAt) }}</time><span>{{ event.source === "browser" ? label("浏览器", "Browser") : event.source === "client" ? label("客户端", "Client") : label("未知来源", "Unknown source") }}</span><span v-if="event.userAgent" class="user-agent" :title="event.userAgent">{{ event.userAgent }}</span></div>
+        <details class="record">
+          <summary>
+            <span class="track">
+              <strong>{{ event.title }}</strong>
+              <span>{{ event.artist }}<template v-if="event.album"> · {{ event.album }}</template></span>
+            </span>
+            <span class="event-meta"><time>{{ dateText(event.playedAt) }}</time>{{ sourceText(event.source) }}</span>
+            <Icon class="expand" name="chevronDown" :size="16" />
+          </summary>
+          <dl class="record-detail">
+            <div><dt>{{ label("歌曲", "Track") }}</dt><dd>{{ event.title }}</dd></div>
+            <div><dt>{{ label("歌手", "Artist") }}</dt><dd>{{ event.artist || "—" }}</dd></div>
+            <div><dt>{{ label("专辑", "Album") }}</dt><dd>{{ event.album || "—" }}</dd></div>
+            <div><dt>{{ label("播放时间", "Played at") }}</dt><dd>{{ dateText(event.playedAt, true) }}</dd></div>
+            <div><dt>{{ label("来源", "Source") }}</dt><dd>{{ sourceText(event.source) }}</dd></div>
+            <div class="agent"><dt>User-Agent</dt><dd>{{ event.userAgent || label("未记录", "Not recorded") }}</dd></div>
+          </dl>
+        </details>
       </div>
       <button v-if="cursor" class="btn-secondary more" :disabled="loading" @click="load(true)">{{ loading ? label("正在加载…", "Loading…") : label("加载更多", "Load more") }}</button>
     </section>
@@ -268,8 +291,8 @@ onBeforeUnmount(() => { request++; analysisRequest++; abort?.abort(); clearAbort
 .hint { font-size: .9rem; }
 .list-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 2rem; }
 .list-heading h2 { font-size: 1.15rem; }
-.history-row { display: flex; align-items: center; gap: .75rem; padding: .7rem .2rem; border-bottom: 1px solid var(--color-border-subtle); }
-.play { display: inline-grid; place-items: center; padding: 0; box-sizing: border-box; line-height: 0; width: 2rem; height: 2rem; flex: 0 0 2rem; border: 0; border-radius: 50%; background: var(--color-bg-tertiary); color: var(--color-text-primary); cursor: pointer; }
+.history-row { display: flex; align-items: flex-start; gap: .75rem; padding: 0 .2rem; border-bottom: 1px solid var(--color-border-subtle); }
+.play { margin-top: .85rem; display: inline-grid; place-items: center; padding: 0; box-sizing: border-box; line-height: 0; width: 2rem; height: 2rem; flex: 0 0 2rem; border: 0; border-radius: 50%; background: var(--color-bg-tertiary); color: var(--color-text-primary); cursor: pointer; }
 .play .es-icon { display: block; }
 .play:disabled { opacity: .4; cursor: default; }
 .track { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: .2rem; }
@@ -283,13 +306,31 @@ onBeforeUnmount(() => { request++; analysisRequest++; abort?.abort(); clearAbort
 .analysis-stats strong { font-size: 1.4rem; }
 .analysis-stats span { color: var(--color-text-secondary); font-size: .85rem; }
 .event-meta { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: .2rem; color: var(--color-text-secondary); font-size: .85rem; }
-.user-agent { max-width: min(18rem, 80cqw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.record { flex: 1; min-width: 0; }
+.record summary { display: flex; align-items: center; gap: .75rem; cursor: pointer; list-style: none; min-height: 3.7rem; }
+.record summary::-webkit-details-marker { display: none; }
+.expand { color: var(--color-text-secondary); }
+.record[open] .expand { transform: rotate(180deg); }
+.record summary:hover .expand { color: var(--color-accent-primary); }
+.record-detail {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem 1.25rem;
+  margin: 0 0 .8rem; border-radius: .65rem; padding: 1rem; background: var(--color-bg-secondary);
+  font-size: .85rem; user-select: text;
+}
+.record-detail dt { color: var(--color-text-secondary); font-size: .78rem; }
+.record-detail dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.record-detail .agent { grid-column: 1 / -1; }
+.record-detail .agent dd { font-family: ui-monospace, monospace; font-size: .8rem; }
 .analysis-stats > div:first-child { background: var(--color-accent-dim); color: var(--color-accent-primary); }
 @container (max-width: 560px) {
   .controls { justify-content: center; flex-direction: column; }
   .period-tabs button { padding-inline: .9rem; }
-  .history-row { flex-wrap: wrap; }
-  .history-row .event-meta { flex-basis: 100%; align-items: flex-start; padding-left: 2.75rem; }
+  .record summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .5rem; padding-block: .65rem; }
+  .event-meta { flex-flow: row wrap; gap: .25rem .6rem; font-size: .75rem; }
+  .expand { grid-column: 2; grid-row: 1 / 3; }
+  .record-detail { grid-template-columns: 1fr; padding: .8rem; gap: .6rem; }
+  .record-detail > div { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); }
+  .record-detail dd { margin: 0; }
   .analysis-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .analysis-stats > div { grid-column: span 2; padding: .55rem; }
   .analysis-stats > div:nth-child(-n+2) { grid-column: span 3; }
